@@ -57,6 +57,8 @@ export class Renderer {
   }
 
   static async create(canvas: HTMLCanvasElement, viewport: HTMLElement, progress: (value: number) => void) {
+    // Decode inline textures with Image so restricted WebViews need neither a Blob worker nor fetch.
+    Assets.setPreferences({ preferCreateImageBitmap: false })
     // Complete all requests before offering retry so earlier progress cannot leak into the next attempt.
     const urls = [quarryUrl, ...Object.values(enemyImages), ...weaponImages]
     let loaded = 0
@@ -66,7 +68,6 @@ export class Renderer {
     }))
     const failure = results.find(result => result.status === 'rejected')
     if (failure?.status === 'rejected') throw failure.reason
-
 
     const app = new Application()
     await app.init({
