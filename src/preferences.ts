@@ -3,6 +3,7 @@ import type { Renderer } from './render'
 
 const key = 'outpost-07.preferences-v1'
 
+// 设置弹窗、音乐开关和全屏。控件 id 同时用作本地存储中的字段名。
 export function configure(shell: HTMLElement, renderer: Renderer, audio: GameAudio, pause: () => void) {
   const dialog = document.querySelector<HTMLDialogElement>('#preferences')!
   const volume = dialog.querySelector<HTMLInputElement>('#volume')!
@@ -25,7 +26,7 @@ export function configure(shell: HTMLElement, renderer: Renderer, audio: GameAud
       if (field instanceof HTMLSelectElement && !field.value) field.selectedIndex = 0
     }
   } catch {
-    // Keep the HTML defaults if storage is blocked or damaged.
+    // 存储不可用或数据损坏时，沿用 HTML 中的默认值。
   }
 
   let musicLevel = music.defaultValue
@@ -52,11 +53,11 @@ export function configure(shell: HTMLElement, renderer: Renderer, audio: GameAud
     try {
       localStorage.setItem(key, JSON.stringify(Object.fromEntries(controls.map(f => [f.id, f.value]))))
     } catch {
-      // Settings are still active for this session.
+      // 设置在本次打开期间仍然有效。
     }
   }
   dialog.addEventListener('close', save)
-  // The toggle moves the music slider, so both controls always agree and the choice is remembered.
+  // 音乐开关直接移动音乐滑块，两处始终一致，选择也会被记住。
   musicButton.addEventListener('click', () => {
     music.value = music.valueAsNumber > 0 ? '0' : musicLevel
     apply()
@@ -72,6 +73,7 @@ export function configure(shell: HTMLElement, renderer: Renderer, audio: GameAud
     fullscreen.textContent = full ? '退出全屏' : '全屏'
     fullscreen.setAttribute('aria-pressed', String(full))
   }
+  // 浏览器不支持原生全屏时（如 iPhone），改为铺满窗口。
   async function toggleScreen() {
     if (document.fullscreenElement) {
       await document.exitFullscreen()

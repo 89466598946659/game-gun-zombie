@@ -1,3 +1,4 @@
+// 游戏规则和状态。这里不接触 DOM，可以脱离浏览器运行。
 import { weapons } from './config/weapons.ts'
 import { enemyTypes, attackSeconds, type EnemyKind } from './config/enemies.ts'
 import { upgrades, repairCost, repairAmount, obstacleStart, type Upgrade } from './config/upgrades.ts'
@@ -14,6 +15,9 @@ export { medals } from './config/gameplay.ts'
 
 export type Phase = 'ready' | 'playing' | 'shop' | 'paused' | 'lost' | 'won'
 
+// lane：当前的左右位置，-1 到 1。route：逐渐靠拢的目标路线。
+// progress：0 为远处起点，1 为抵达围栏。attack：下一次攻击的蓄力进度，0 到 1。
+// hit：受击反应的剩余秒数。death：死亡后经过的秒数，存活时为 null。
 export interface Enemy {
   id: number
   kind: EnemyKind
@@ -44,6 +48,7 @@ export class Game {
   readonly results: WaveResult[] = []
   private bossState: '待拦截' | '已拦截' | '已抵达' = '待拦截'
 
+  // 当前波次的勋章进度。
   get challenge() {
     const stats = this.waveStats
     switch (this.wave) {
@@ -82,6 +87,7 @@ export class Game {
   levels = { armor: 0, obstacle: 0 }
   waveStats = emptyStats()
   get nextRoster() { return waves[this.wave + 1] ?? [] }
+  // 已抵达围栏的存活敌人数量。
   get attackers() {
     return this.enemies.reduce((n, e) => n + Number(e.progress === 1 && e.death === null), 0)
   }
@@ -105,6 +111,7 @@ export class Game {
     this.random = random
   }
 
+  // 随机选择路线，优先选远处敌人较少的。监工固定走中间。
   private enter(kind: EnemyKind) {
     const candidates = [-0.94, -0.63, -0.32, 0, 0.32, 0.63, 0.94]
     let lane = 0
@@ -128,6 +135,7 @@ export class Game {
     })
   }
 
+  // 一边向目标路线靠拢，一边避开前后距离相近的同伴。
   private advanceLane(enemy: Enemy, dt: number) {
     let steer = (enemy.route - enemy.lane) * 0.35
     for (const other of this.enemies) {
@@ -143,6 +151,7 @@ export class Game {
   get streakFraction() { return this.streakTime / streakWindow }
   get weapon() { return weapons[this.weaponIndex] }
   get ammo() { return this.magazines[this.weaponIndex] }
+  // 只统计已经出场的敌人。remainingEnemies 还包括尚未出场的。
   get livingEnemies() { return this.spawned - this.waveStats.kills }
   get remainingEnemies() { return waves[this.wave].length - this.waveStats.kills }
 
@@ -165,10 +174,12 @@ export class Game {
     this.phase = 'playing'
   }
 
+  // 推进 dt 秒。处理顺序不能随意调换：计时、出怪、敌人行动，最后结算本波。
   update(dt: number) {
     if (this.phase !== 'playing') return
     this.impact = Math.max(0, this.impact - dt)
     this.recover = Math.max(0, this.recover - dt)
+    // 敌人和连杀使用 worldDt，时停期间不走。玩家的动作仍使用 dt。
     const worldDt = Math.max(0, dt - this.frozen)
     this.frozen = Math.max(0, this.frozen - dt)
     this.streakTime = Math.max(0, this.streakTime - worldDt)
@@ -181,9 +192,10 @@ export class Game {
     this.elapsed += worldDt
     while (this.impacts.length && this.elapsed - this.impacts[0].time > 0.55) this.impacts.shift()
     this.nextSpawn -= worldDt
+    // 提前清空场上敌人时，缩短下一个敌人的等待时间。
     const living = this.livingEnemies
     if (this.spawned && !living) this.nextSpawn = Math.min(this.nextSpawn, this.wave < 2 ? pacing.earlyWait : pacing.lateWait)
-    // Give an overwhelmed player breathing room during the final wave.
+    // 最后一波敌人过多时暂缓出怪，给玩家喘息的机会。
     const crowded = this.wave === totalWaves - 1 && living >= pacing.finalLimit
     if (worldDt > 0 && !crowded && this.spawned < roster.length && this.nextSpawn <= 0) {
       const rush = rushStart[this.wave]
@@ -210,6 +222,7 @@ export class Game {
         if (enemy.kind === 'boss' && enemy.progress === 1) this.bossState = '已抵达'
         continue
       }
+      // 抵达围栏后反复蓄力攻击。余量留到下一次，保证攻击节奏准确。
       enemy.attack += movement / attackSeconds[enemy.kind]
       if (enemy.attack >= 1) {
         enemy.attack -= 1
@@ -221,6 +234,7 @@ export class Game {
         this.impact = 0.5
       }
     }
+    // 尸体保留三秒。等最后一个敌人完全倒下，本波才结束。
     this.enemies = this.enemies.filter(enemy => enemy.death === null || enemy.death < 3)
     const cleared = this.health > 0 && this.spawned === roster.length
       && this.enemies.every(enemy => enemy.death !== null && enemy.death >= 0.64)
@@ -241,6 +255,7 @@ export class Game {
     this.startWave()
   }
 
+  // enemy 是渲染器在准星处找到的目标。没有命中目标的射击同样消耗弹药。
   shoot(enemy?: Enemy, head = false) {
     if (this.phase !== 'playing' || this.recover > 0 || this.reloading > 0) return 'blocked'
     if (this.ammo === 0) return 'empty'
@@ -271,6 +286,7 @@ export class Game {
     return true
   }
 
+  // 切枪会取消换弹，并让下一次射击稍有延迟。
   equip(index: number) {
     if (!this.unlocked[index] || this.weaponIndex === index) return
     this.weaponIndex = index
@@ -278,6 +294,7 @@ export class Game {
     this.recover = Math.max(this.recover, switchDelay)
   }
 
+  // 购买未解锁的武器；已拥有的武器则直接装备。
   buy(index: number) {
     if (this.phase !== 'shop') return
     if (!this.unlocked[index]) {

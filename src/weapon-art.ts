@@ -3,6 +3,7 @@ import carbine from '../assets/carbine.webp'
 import burst from '../assets/burst.webp'
 import marksman from '../assets/marksman.webp'
 
+// x 和 y 是枪口在图片中的相对位置。顺序与 config/weapons.ts 一致。
 const designs = [
   { url: carbine, x: 0.115, y: 0.16 },
   { url: burst, x: 0.25, y: 0.26 },
@@ -27,6 +28,7 @@ function surface(light: string, mid: string, dark: string) {
   })
 }
 
+// 枪口火光、烟雾和抛出弹壳的矢量图形，动画由渲染器控制。
 export function createMuzzleFlash() {
   const core = new Graphics()
     .ellipse(3, -9, 14, 22).fill('#ffa75445')

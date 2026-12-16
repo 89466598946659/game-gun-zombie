@@ -1,3 +1,4 @@
+// 用 PixiJS 绘制游戏状态。瞄准镜里显示的是另一份放大的场景。
 import { Application, Assets, RendererType, Container, GraphicsContext, FillGradient, Graphics, Sprite, type Texture } from 'pixi.js'
 import { Weather } from './weather'
 import quarryUrl from '../assets/quarry.webp'
@@ -57,9 +58,9 @@ export class Renderer {
   }
 
   static async create(canvas: HTMLCanvasElement, viewport: HTMLElement, progress: (value: number) => void) {
-    // Decode inline textures with Image so restricted WebViews need neither a Blob worker nor fetch.
+    // 用 Image 解码内联图片，受限的 WebView 无需 Blob worker 或 fetch。
     Assets.setPreferences({ preferCreateImageBitmap: false })
-    // Complete all requests before offering retry so earlier progress cannot leak into the next attempt.
+    // 等所有请求结束后才允许重试，避免上一次的进度混入下一次加载。
     const urls = [quarryUrl, ...Object.values(enemyImages), ...weaponImages]
     let loaded = 0
     const results = await Promise.allSettled(urls.map(async url => {
@@ -148,11 +149,13 @@ export class Renderer {
     this.damage.rect(0, 0, width, height).fill(this.damageGradient)
   }
 
+  // 根据路线和前进进度把敌人投影到屏幕，由远到近排列。
   private targets(enemies: Enemy[]): Target[] {
     const laneWidth = Math.min(this.width * 0.36, this.height * 0.68)
-    // In portrait the sprites still scale with height. Spread the distant lanes accordingly.
+    // 竖屏时敌人仍按高度缩放，因此相应拉开远处的路线间距。
     const farWidth = Math.min(laneWidth * 0.48, Math.max(laneWidth * 0.23, this.height * 0.125))
     return enemies.map(enemy => {
+      // 透视：depth 从远处的 1 增大到围栏处的约 8.3。
       const depth = 1 / (1 - enemy.progress * 0.88)
       const h = this.height * (0.055 + 0.048 * depth) * enemyTypes[enemy.kind].height
       const x = this.width * 0.51 + enemy.lane * (farWidth + (laneWidth - farWidth) * enemy.progress)
@@ -162,6 +165,8 @@ export class Renderer {
     }).sort((a, b) => a.y - b.y)
   }
 
+  // 准星的命中判定。近处的敌人会挡住后面的，所以优先检查。
+  // 垂直位置从脚底算起，以敌人身高为单位。
   targetAt(enemies: Enemy[], aim: Point) {
     for (const target of this.targets(enemies).reverse()) {
       const { enemy, x, y, h } = target
@@ -176,6 +181,8 @@ export class Renderer {
     }
   }
 
+  // zoom 和 swap 的范围是 0 到 1。shotAge 是距上次射击的秒数。
+  // hit 是命中标记的剩余时间。开启减少动态效果时 motion 为 false。
   draw(game: Game, aim: Point, effects: {
     zoom: number; shotAge: number; hit: number; head: boolean; time: number; swap: number; motion: boolean
   }) {
@@ -183,6 +190,7 @@ export class Renderer {
     if (!this.width || !this.height) return
     const playing = game.phase === 'playing'
     const scopeVisible = playing && zoom > 0
+    // 快速上升，随后指数衰减。
     const recoil = playing && motion && shotAge < 0.35
       ? (1 - Math.exp(-190 * (shotAge + 0.008))) * Math.exp(-17 * shotAge) * game.weapon.kick
       : 0
@@ -190,7 +198,7 @@ export class Renderer {
     this.scopeScene.visible = scopeVisible
     this.scopeRing.visible = scopeVisible
     if (scopeVisible) {
-      // Scaling around the aim point keeps the center of the scope on the same target.
+      // 以瞄准点为中心缩放，让镜中心始终对准同一目标。
       this.shade.alpha = zoom
       this.scopeRing.alpha = zoom
       this.scopeRing.scale.set(0.8 + zoom * 0.2)
@@ -221,6 +229,7 @@ export class Renderer {
     this.app.render()
   }
 
+  // 围栏只在外观变化时重绘，攻击进度条则每帧重绘。
   private drawFence(game: Game, targets: Target[]) {
     const { armor, obstacle } = game.levels
     const state = [armor, obstacle, Math.ceil(game.health / 25)].join('-')
@@ -233,7 +242,7 @@ export class Renderer {
       const trim = armor ? '#949888' : '#8e7553'
       const count = Math.max(4, Math.round(w / 135))
       const span = w / count
-      // Separate planks keep the damage visible even when the HUD is out of sight.
+      // 用独立的木板表现破损，看不到 HUD 时也能判断围栏状态。
       for (let i = 0; i < count; i++) {
         const x = span * i
         const broken = game.health <= 75 - (i % 4) * 25
@@ -269,6 +278,7 @@ export class Renderer {
     }
   }
 
+  // 每个敌人在普通画面和镜内各有一个精灵，离场后一并移除。
   private drawEnemies(targets: Target[], scopeVisible: boolean) {
     const active = new Set<number>()
     for (const [index, target] of targets.entries()) {
@@ -294,6 +304,7 @@ export class Renderer {
     }
   }
 
+  // 武器会轻微跟随瞄准点，静止时晃动，开枪时后坐，换弹时下沉。
   private drawWeapon(game: Game, aim: Point, shotAge: number, recoil: number, time: number) {
     const reloadProgress = game.reloading > 0 ? 1 - game.reloading / game.weapon.reload : 0
     const reloadDip = Math.sin(Math.PI * reloadProgress) ** 0.72
@@ -325,12 +336,14 @@ export class Renderer {
       smoke.alpha = 1 - shotAge / 0.32
     }
     if (casing.visible) {
+      // 简单的抛物线轨迹。
       casing.position.set(16 + shotAge * 410, -90 - shotAge * 177 + shotAge ** 2 * 620)
       casing.rotation = shotAge * 23
       casing.alpha = 1 - shotAge / 0.28
     }
   }
 
+  // 按所选样式绘制准星，开镜时加刻度，命中时加叉形标记。
   private drawReticle(aim: Point, zoom: number, hit: number, recoil: number, head: boolean) {
     const gap = 5 + recoil * (10 - zoom * 8)
     const reach = gap + 9 + zoom * (this.scopeRadius * 0.72 - gap - 9)

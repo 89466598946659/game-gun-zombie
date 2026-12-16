@@ -1,12 +1,16 @@
+// 声音混合。有录音时播放录音，没有时全部用合成音。
+// 信号路径：音乐 / 环境 / 战斗 -> 压缩器 -> 总音量。界面音效直接进入总音量。
 import { weapons } from './config/weapons'
 import type { Game } from './game'
 import { loopPadding, Samples } from './samples'
 
+// sample 和 gain 用于录音，其余参数用于合成备用音。
 const shotProfiles = [
   { sample: 'shot-carbine', gain: 0.36, crack: 2400, level: 0.48, weight: 118, tail: 0.21 },
   { sample: 'shot-burst', gain: 0.7, crack: 3150, level: 0.42, weight: 145, tail: 0.16 },
   { sample: 'shot-marksman', gain: 0.42, crack: 1750, level: 0.62, weight: 82, tail: 0.29 },
 ]
+// 播放速率低于 1 时音调变低，让大型敌人听起来更沉重。
 const groans = {
   walker: { sample: 'groan-walker', rate: 0.92 },
   runner: { sample: 'groan-runner', rate: 1.04 },
@@ -18,7 +22,7 @@ const stepRates = { walker: 0.95, runner: 1.12, heavy: 0.75, boss: 0.65 }
 type Cue = 'click' | 'alarm' | 'freeze' | 'hit' | 'headshot' | 'reload' | 'empty' | 'loaded' | 'start' | 'breach'
 
 export type Channel = 'music' | 'ambience' | 'combat'
-// Interface sounds skip the scene output, so buttons stay audible on paused and shop screens.
+// 界面音效不经过场景输出，暂停和补给时按钮仍有声音。
 type Bus = Channel | 'ui'
 export type Scene = 'cover' | 'battle' | 'silent'
 
@@ -29,7 +33,7 @@ export class GameAudio {
   private reloadSounds: AudioBufferSourceNode[] = []
 
   constructor() {
-    // Synthesized sounds cover everything until, or unless, the recordings are ready.
+    // 录音加载完成之前，或加载失败时，都使用合成音。
     void this.samples.load()
       .then(() => this.syncOutput())
       .catch(error => console.warn('无法加载音效素材，使用合成音', error))
@@ -64,7 +68,7 @@ export class GameAudio {
   private note = 0
   private lastTime = 0
 
-  // Called whenever `audible` may have changed, including when the browser lifts its autoplay block.
+  // audible 可能变化时调用，包括浏览器解除自动播放限制的时候。
   onchange?: () => void
 
   get audible() { return !this.silent && this.context?.state === 'running' }
@@ -80,8 +84,8 @@ export class GameAudio {
     this.syncOutput()
   }
 
-  // Browsers block sound until the player interacts, so keep retrying on input.
-  // The sound toggle is skipped: unlocking before its click would make that click mute the music.
+  // 浏览器在玩家操作之前会禁止发声，因此每次输入时都尝试恢复。
+  // 跳过声音按钮：如果在点击生效前就恢复声音，这次点击反而会把音乐静音。
   unlock(toggle: HTMLElement) {
     const resume = () => {
       if (!document.hidden) this.audioContext()
@@ -104,6 +108,7 @@ export class GameAudio {
     this.musicOffset = 0
   }
 
+  // 按当前场景重建循环音。场景、静音或加载状态变化时调用。
   private syncOutput() {
     if (!this.context || !this.output) return
     this.output.disconnect()
@@ -132,7 +137,7 @@ export class GameAudio {
     this.rainGain.gain.value = 0
     this.rainGain.connect(this.buses!.ambience)
     const rainSample = this.samples.pick('rain-loop')
-    // The wave levels below are tuned for raw noise. The recording is much quieter, so lift it to match.
+    // 下面的各波音量是按原始噪声调的。录音轻得多，需要放大到相近的响度。
     this.rain = rainSample
       ? this.loop(context, rainSample.buffer, 8, undefined, 0, this.rainGain)
       : this.loop(context, this.noise!, 1, 'bandpass', 2200, this.rainGain)
@@ -147,10 +152,11 @@ export class GameAudio {
     this.musicGain.connect(this.buses!.music)
     this.musicGain.gain.setTargetAtTime(this.currentScene === 'cover' ? 0.5 : 0.22, context.currentTime, 0.4)
     this.musicStart = context.currentTime
-    // Continue where the last pause left off instead of replaying the opening bar.
+    // 从上次暂停的位置继续播放，不重复开头。
     this.music = this.loop(context, musicSample.buffer, 1, undefined, 0, this.musicGain, this.musicOffset)
   }
 
+  // 原始噪声整段循环，需要滤波。录音只在首尾留白之间循环。
   private loop(
     context: AudioContext, buffer: AudioBuffer, level: number,
     filterType?: BiquadFilterType, frequency = 0, destination: AudioNode = this.buses!.ambience, offset = 0,
@@ -176,6 +182,7 @@ export class GameAudio {
     return source
   }
 
+  // 战斗中每帧调用：处理环境声、雷声、音乐、心跳和最近敌人的声音。
   update(game: Game, dt: number) {
     const context = this.context
     if (!context || this.muted) return
@@ -210,7 +217,7 @@ export class GameAudio {
       this.tone(context, now, 85, 45, 0.17, 0.13, 'sine')
       this.tone(context, now + 0.18, 72, 39, 0.16, 0.09, 'sine')
     }
-    // Switching weapons cancels the reload, so its remaining clicks must not play.
+    // 切枪会取消换弹，剩余的换弹声也不应再播放。
     if (!game.reloading) this.stopReload()
     if (game.frozen > 0) return
     let nearest
@@ -243,6 +250,7 @@ export class GameAudio {
   private output?: DynamicsCompressorNode
   private noise?: AudioBuffer
 
+  // 首次使用时创建音频节点；被浏览器挂起时将其恢复。
   private audioContext() {
     if (this.muted || !window.AudioContext) return
     if (!this.context) {
@@ -277,6 +285,7 @@ export class GameAudio {
     return this.context
   }
 
+  // 播放指定武器的一声枪响，音调略有变化。
   shot(weaponIndex: number) {
     const context = this.audioContext()
     if (!context) return
@@ -288,7 +297,7 @@ export class GameAudio {
     const ring = 2600 + Math.random() * 840
     this.tone(context, now + 0.28, ring, ring * 0.97, 0.09, 0.023, 'sine')
     this.tone(context, now + 0.37, ring, ring * 0.98, 0.055, 0.01, 'sine')
-    // Short crack, low impact, then faint reflections from the quarry walls.
+    // 先是短促的爆响，再是低沉的冲击，最后是采石场岩壁的微弱回声。
     this.noiseBurst(context, now, 0.075, 'highpass', profile.crack * variation, 800, profile.level)
     this.noiseBurst(context, now, 0.12, 'lowpass', 1130, 180, profile.level * 0.54)
     this.tone(context, now, profile.weight * variation, 41, 0.105, profile.level * 0.41, 'sine')
@@ -360,7 +369,7 @@ export class GameAudio {
     this.reloadSounds = []
   }
 
-  // Plays a recording and returns its source, or undefined when the caller should synthesize instead.
+  // 播放录音并返回声源。返回 undefined 时由调用方改用合成音。
   private sample(
     context: AudioContext, name: string, level: number, rate = 1, channel: Bus = 'combat', delay = 0,
   ) {
@@ -376,6 +385,7 @@ export class GameAudio {
     return source
   }
 
+  // 截止频率逐渐降低的滤波噪声，用于爆响、撞击和脚步。
   private noiseBurst(
     context: AudioContext, start: number, duration: number, filterType: BiquadFilterType,
     from: number, to: number, level: number, channel: Bus = 'combat',
@@ -392,6 +402,7 @@ export class GameAudio {
     source.stop(start + duration)
   }
 
+  // 在两个频率之间滑动的振荡器。
   private tone(
     context: AudioContext, start: number, from: number, to: number,
     duration: number, level: number, type: OscillatorType, channel: Bus = 'combat',
@@ -405,6 +416,7 @@ export class GameAudio {
     oscillator.stop(start + duration)
   }
 
+  // 起音极快，随后指数衰减。指数渐变不能到 0，所以用 0.0001。
   private envelope(context: AudioContext, start: number, duration: number, level: number, channel: Bus) {
     const gain = context.createGain()
     gain.gain.setValueAtTime(0.0001, start)

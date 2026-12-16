@@ -1,7 +1,7 @@
 import { Container, Graphics, GraphicsContext, Sprite, Texture } from 'pixi.js'
 import type { Game } from './game'
 
-// The same geometry and soft light texture serve the main view and the scope.
+// 主画面和瞄准镜共用同一份图形和柔光纹理。
 function softLight() {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 128
@@ -16,6 +16,7 @@ function softLight() {
 }
 
 const light = softLight()
+// 各波次的背景色调，从黄昏到雷暴。
 const skyTint = [0xffefdc, 0xffba92, 0x9ca7bb, 0x6782aa, 0x606d95]
 
 function glow(parent: Container) {
@@ -56,7 +57,7 @@ export class Weather {
   draw(game: Game, w: number, h: number, motion: boolean, scoped: boolean, lowQuality: boolean) {
     const wave = game.wave
     const time = motion ? game.elapsed : 0
-    // No geometry rebuild while paused, frozen or showing a static menu.
+    // 暂停、时停或显示静态菜单时，不重建图形。
     const frame = `${wave}/${time}/${w}/${h}/${motion}/${scoped}/${lowQuality}`
     if (frame === this.lastFrame) return skyTint[wave]
     this.lastFrame = frame
@@ -65,6 +66,7 @@ export class Weather {
     const lamps = this.lights.clear()
     const rain = wave >= 3
     const storm = wave === 4
+    // 闪电每 9 秒一次，在第 4 秒最亮。audio.ts 随后播放雷声。
     const flash = storm ? Math.max(0, 1 - Math.abs(time % 9 - 4) / 0.34) : 0
     if (wave >= 2) sky.rect(0, 0, w, h).fill({ color: 0x122645, alpha: rain ? 0.23 : 0.12 })
     if (flash) {
@@ -75,11 +77,12 @@ export class Weather {
         .stroke({ color: 0xeaf5ff, alpha: flash * 0.82, width: 1.4 })
     }
 
+    // haze[0] 是日月光晕，haze[1] 是地面薄雾，2-8 是烟囱的烟，其余是飘动的雾。
     for (const view of scoped ? [this.normal, this.scoped] : [this.normal]) {
       const sunset = wave < 2
       place(view.haze[0], w * 0.58, h * 0.14, w * 0.78, h * 0.56,
         sunset ? 0xff993e : 0x7c9fc7, sunset ? 0.16 + wave * 0.18 : 0.11)
-      // A band of ground mist outlines distant silhouettes without veiling enemies.
+      // 用一层地面薄雾衬出远处的轮廓，但不遮住敌人。
       place(view.haze[1], w * 0.5, h * 0.54, w * 0.84, h * 0.26, 0xd6e3db, rain ? 0.41 : 0.15)
       for (let i = 2; i < view.haze.length; i++) {
         const p = (i * 0.618 + time * 0.041) % 1
@@ -103,6 +106,7 @@ export class Weather {
 
     const count = Math.floor(Math.min(w, 1280) * (lowQuality ? 0.4 : 1) / (storm ? 5 : rain ? 9 : 27))
     this.particleCount = count
+    // 位置直接由序号和时间算出，不必保存每个粒子的状态。
     for (let i = 0; i < count; i++) {
       const speed = 0.6 + (i * 0.327 % 1)
       const v = (i * 0.75488 + time * speed * (rain ? 1.32 : 0.037)) % 1
@@ -114,6 +118,7 @@ export class Weather {
     if (rain) air.stroke({ color: 0xc5ddf3, alpha: storm ? 0.28 : 0.21, width: 0.85 })
     else air.fill({ color: 0xffdea2, alpha: 0.32 })
 
+    // 围栏最近受到攻击时飞溅的碎屑。
     for (const hit of game.impacts) {
       if (!motion) break
       this.particleCount += 12

@@ -6,7 +6,7 @@ export default defineConfig({
     modulePreload: false,
     rolldownOptions: {
       output: { format: 'iife' },
-      // The classic bundle has no module metadata or separately loaded chunks.
+      // 传统脚本没有模块元数据，也没有单独加载的代码块。
       transform: { define: { 'import.meta': '{}' } },
     },
   },
@@ -21,7 +21,7 @@ export default defineConfig({
         handler(_, bundle) {
           const page = bundle['index.html']
           if (page?.type !== 'asset' || typeof page.source !== 'string') return
-          // Move the bundled classic script after the UI so it can start as soon as it runs.
+          // 把打包后的传统脚本移到界面之后，脚本一执行就能启动游戏。
           const entry = page.source.match(/<script type="module"(?: crossorigin)?>([\s\S]*?)<\/script>/)
           if (!entry) this.error('Cannot find the inlined game script')
           page.source = page.source.replace(entry[0], '')

@@ -1,3 +1,4 @@
+// 程序入口：把游戏规则和画面、声音、输入、HUD、面板连接起来。
 import './style.css'
 import { monitor } from './monitor'
 import { configure } from './preferences'
@@ -19,6 +20,7 @@ const deployButton = element<HTMLButtonElement>('deploy')
 const phaseLabel = element('phase')
 const sector = element('sector')
 const objective = element('objective')
+// 加载渲染器。失败时提供重试，直到成功。
 async function boot() {
   drawCollection(element('career-title'), element('collection'))
   const bar = element<HTMLProgressElement>('loading-bar')
@@ -90,13 +92,14 @@ function mountGame(renderer: Renderer) {
   const intro = element('intro')
   const recordKey = 'outpost-07.high-score'
 
-  // Panels replace the cover in place, so keep its nodes for the way back.
+  // 面板会直接替换封面内容，先保留封面节点，返回首页时再放回去。
   const cover = [...panel.childNodes]
   let game = new Game()
   let shownPhase: Phase = game.phase
   let aim = renderer.center()
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
   const reloadBar = element<HTMLProgressElement>('reload-bar')
+  // zoom 和 swap 由帧循环在 0 到 1 之间平滑过渡。下面的计时器以秒为单位。
   let zoom = 0
   let swap = 0
   let head = false
@@ -110,7 +113,7 @@ function mountGame(renderer: Renderer) {
   try {
     best = Number(localStorage.getItem(recordKey)) || 0
   } catch {
-    // Storage can be unavailable in private or embedded sessions.
+    // 隐私模式或内嵌页面中可能无法使用本地存储。
   }
 
   element('home-best').textContent = String(best)
@@ -192,7 +195,7 @@ function mountGame(renderer: Renderer) {
     viewport.classList.toggle('frozen', countdown && game.phase === 'playing')
   }
 
-  // Discrete events invalidate the HUD. Only active progress bars need frame-rate updates.
+  // HUD 只在事件发生时刷新，只有进行中的进度条需要逐帧更新。
   function updateHud() {
     if (game.phase !== 'playing') return
     if (hudDirty || game.attackers !== lastAttackers || (game.rushUntil > game.elapsed) !== lastRush) syncHud()
@@ -207,7 +210,7 @@ function mountGame(renderer: Renderer) {
     try {
       localStorage.setItem(recordKey, String(best))
     } catch {
-      // Keep the best score for this session if the browser blocks storage.
+      // 浏览器禁用存储时，最高分只在本次打开期间保留。
     }
   }
 
@@ -217,6 +220,7 @@ function mountGame(renderer: Renderer) {
     toast.hidden = false
   }
 
+  // 从封面或结算界面开始新的一局。
   function start() {
     previousBest = best
     game = new Game()
@@ -238,7 +242,7 @@ function mountGame(renderer: Renderer) {
     deployButton.focus({ preventScroll: true })
   }
 
-  // Leaving an unfinished run takes a second click, because the run cannot be resumed.
+  // 未打完的一局无法恢复，所以离开前需要再点一次确认。
   function homeButton(finished = false) {
     let confirmed = finished
     const button = makeButton('返回首页', () => {
@@ -258,6 +262,7 @@ function mountGame(renderer: Renderer) {
     return button
   }
 
+  // 把浮层内容替换为标题、说明和一个主按钮。
   function drawPanel(title: string, summary: string, label: string, action: () => void) {
     const heading = document.createElement('h1')
     heading.id = 'panel-title'
@@ -344,6 +349,7 @@ function mountGame(renderer: Renderer) {
     next.focus({ preventScroll: true })
   }
 
+  // 更新所有随游戏阶段变化的内容，每次切换阶段时执行一次。
   function refreshPhase() {
     const resume = shownPhase === 'paused'
     shownPhase = game.phase
@@ -419,6 +425,7 @@ function mountGame(renderer: Renderer) {
   }
 
   let origin = aim
+  // 记录开镜时的位置，鼠标灵敏度以这个点为基准计算。
   function setScope(value: boolean) {
     origin = aim
     hudDirty = true
@@ -442,7 +449,7 @@ function mountGame(renderer: Renderer) {
       aim = { x, y }
       return
     }
-    // Vary travel near the scope center while keeping both canvas edges reachable.
+    // 在开镜位置附近按灵敏度调整移动量，同时保证准星仍能到达画布两侧边缘。
     const adjust = (value: number, anchor: number, size: number) => {
       const distance = value - anchor
       const span = distance > 0 ? size - anchor : anchor
@@ -460,6 +467,7 @@ function mountGame(renderer: Renderer) {
     showToast('换弹中')
   }
 
+  // 扣一次扳机：先确定目标，再根据结果给出反馈。
   function shoot() {
     const target = renderer.targetAt(game.enemies, aim)
     const previousScore = game.score
@@ -514,13 +522,13 @@ function mountGame(renderer: Renderer) {
     audio.muted = audio.audible
     if (!audio.muted) audio.play('click')
   })
-  // Show what the player actually hears, so a blocked autoplay reads as off and one click turns it on.
+  // 按钮显示实际是否有声音。自动播放被拦截时显示为关，点一下即可打开。
   audio.onchange = () => {
     setText(muteButton, audio.audible ? '声音 开' : '声音 关')
     muteButton.setAttribute('aria-pressed', String(!audio.audible))
     musicButton.disabled = !audio.audible
   }
-  // These buttons already have a sound of their own.
+  // 这些按钮已有自己的音效。
   const voiced = '#panel .primary, #mute, #freeze, #touch-reload'
   document.addEventListener('click', event => {
     const button = event.target instanceof Element && event.target.closest('button, summary')
@@ -558,6 +566,7 @@ function mountGame(renderer: Renderer) {
   canvas.addEventListener('wheel', event => {
     if (game.phase !== 'playing' || !event.deltaY || event.ctrlKey) return
     event.preventDefault()
+    // 触控板一次手势会触发多个滚轮事件，只切换一次武器。
     if (event.timeStamp - lastWheel < 240) return
     lastWheel = event.timeStamp
     cycleWeapon(Math.sign(event.deltaY))
@@ -591,6 +600,7 @@ function mountGame(renderer: Renderer) {
     const index = weaponKeys.indexOf(event.code)
     if (index !== -1) equip(index)
   })
+  // 玩家离开页面时自动暂停。
   window.addEventListener('blur', () => { if (game.phase === 'playing') togglePause() })
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && game.phase === 'playing') togglePause()
@@ -598,8 +608,10 @@ function mountGame(renderer: Renderer) {
 
   let previous = performance.now()
   function frame(now: number) {
+    // 限制单帧时长，避免页面卡顿后游戏突然跳过一大段。
     const dt = Math.min(0.05, (now - previous) / 1000)
     previous = now
+    // 记录更新前的状态，与更新后对比，用来触发音效和刷新 HUD。
     const health = game.health
     const reloadBefore = game.reloading
     const boss = game.boss

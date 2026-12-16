@@ -1,3 +1,4 @@
+/* 基础：配色、页面框架和通用控件。后面的分区会调整其中部分规则 */
 :root {
   color-scheme: dark;
   font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
@@ -27,6 +28,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid #ffd697; outline-offs
 .location { color: var(--muted); font-size: 12px; letter-spacing: .1em; min-height: 38px; }
 .location i { display: inline-block; width: 6px; height: 6px; background: var(--accent); border-radius: 50%; margin: 0 6px 2px 1px; }
 #phase { color: var(--accent); }
+/* 战场画面和上方的浮层面板 */
 .viewport { position: relative; isolation: isolate; overflow: hidden; border: 1px solid #565b4f; background: #30372e; height: clamp(380px, 65svh, 670px); }
 canvas { position: absolute; width: 100%; height: 100%; display: block; touch-action: none; }
 .viewport.playing canvas { cursor: none; }
@@ -45,6 +47,7 @@ h1 { margin: 0; font-size: clamp(42px, 8vw, 104px); letter-spacing: -.07em; line
 .primary:hover { background: #ffd69b; }
 .primary span { float: right; margin-left: 16px; }
 #warning { position: absolute; bottom: 16%; left: 50%; transform: translateX(-50%); margin: 0; padding: 4px 12px; color: #ffad87; background: #381710dd; border-left: 3px solid #f88151; pointer-events: none; font-size: 13px; }
+/* 波次之间的补给界面 */
 .shopping { padding: 18px clamp(16px, 5vw, 60px); background: linear-gradient(90deg, #0b0e0bfa, #10160fee 52%, #10160f55); }
 .shopping .panel { width: 570px; }
 .shopping h1 { font-size: clamp(30px, 4vw, 48px); }
@@ -64,6 +67,7 @@ h1 { margin: 0; font-size: clamp(42px, 8vw, 104px); letter-spacing: -.07em; line
 .shop-detail { color: var(--muted); font-size: 11px; }
 .shop small { color: var(--accent); }
 .toast { position: absolute; top: 17px; left: 50%; transform: translateX(-50%); z-index: 1; color: var(--accent); background: #121612eb; border: 1px solid #77705b; padding: 7px 12px; margin: 0; font-size: 13px; white-space: nowrap; pointer-events: none; }
+/* 战场下方的状态栏、进度条和操作提示 */
 .hud { display: grid; grid-template-columns: repeat(4, 1fr); background: #181c17; border: solid var(--border); border-width: 0 1px 1px; }
 .metric { padding: 13px 19px; position: relative; min-width: 0; }
 .metric + .metric { border-left: 1px solid var(--border); }
@@ -83,6 +87,7 @@ kbd { font: inherit; border: 1px solid #40463b; padding: 2px 5px; color: #d9ddcc
 .controls kbd { margin: 0 3px 0 9px; }
 .controls kbd:first-child { margin-left: 0; }
 .footer-tag { font: 10px var(--mono); letter-spacing: .15em; white-space: nowrap; }
+/* 触屏按钮，只在触屏设备上显示 */
 .touch { display: none; position: absolute; right: 16px; bottom: 16px; gap: 8px; }
 .touch-hint { display: none; }
 @media (pointer: coarse) {
@@ -105,6 +110,7 @@ kbd { font: inherit; border: 1px solid #40463b; padding: 2px 5px; color: #d9ddcc
 #ammo.low { color: #ff9467; }
 #reload-bar { position: absolute; bottom: 3px; width: 75%; margin: 0; }
 
+/* 时停技能和监工血条 */
 #freeze {
   position: absolute; top: 16px; left: 16px; min-height: 40px;
   background: #102927ed; color: #baf2eb; border-color: #7db8ae;
@@ -129,6 +135,7 @@ kbd { font: inherit; border: 1px solid #40463b; padding: 2px 5px; color: #d9ddcc
   .controls { line-height: 2.2; }
 }
 
+/* 波次目标、生涯记录和结算战报 */
 #objective { letter-spacing: 0; color: #d8d9cb; }
 #objective.met, .earned strong, .award.earned { color: var(--accent); }
 #career { width: min(420px, 100%); margin: 0 0 20px; font-size: 13px; }
@@ -152,7 +159,7 @@ kbd { font: inherit; border: 1px solid #40463b; padding: 2px 5px; color: #d9ddcc
   .shopping { background: #0d120dea; }
 }
 
-/* Title screen */
+/* 封面 */
 :root { --accent: #ffb452; --border: #393c37; }
 body { background: radial-gradient(ellipse at top, #262923, #0d100f 72%); min-height: 100dvh; }
 .shell { width: min(1344px, calc(100% - 64px)); padding: 22px 0 12px; }
@@ -177,7 +184,7 @@ body { background: radial-gradient(ellipse at top, #262923, #0d100f 72%); min-he
 #career { width: min(100%, 370px); }
 #career summary { padding: 12px 0; }
 
-/* Combat overlays */
+/* 战斗浮层 */
 #combat { position: absolute; inset: 0; pointer-events: none; color: #fff4df; text-shadow: 0 2px 4px #000; }
 #points, #combo { position: absolute; right: 18px; font-size: 12px; padding: 6px 12px; background: linear-gradient(90deg, transparent, #0b1111e8); border-right: 2px solid var(--accent); }
 #points { top: 16px; }
@@ -193,6 +200,7 @@ body { background: radial-gradient(ellipse at top, #262923, #0d100f 72%); min-he
 #health.critical, .critical ~ .dim { color: #ff8457; }
 .critical ~ progress { --accent: #ff8457; }
 .viewport { height: clamp(374px, calc(100svh - 254px), 720px); }
+/* 全屏，包括只铺满窗口的备用方式 */
 :is(:fullscreen,.expanded).shell {
   position: fixed; inset: 0; width: 100%; height: 100dvh; padding: 0; z-index: 10;
   display: flex; flex-direction: column; background: #0d1110;
@@ -202,7 +210,7 @@ body { background: radial-gradient(ellipse at top, #262923, #0d100f 72%); min-he
 :is(:fullscreen,.expanded) .topbar { padding: 6px 14px; }
 :is(:fullscreen,.expanded) .location { padding-inline: 14px; min-height: 28px; }
 
-/* Equipment and preferences */
+/* 补给装备 */
 .shopping .panel { width: 720px; }
 .shop button { position: relative; background: linear-gradient(120deg,#29302b,#181e1d); gap: 4px; padding: 10px 12px; font-weight: 650; font-size: 14px; overflow: hidden; }
 .shop img { width: 100%; height: clamp(50px,8svh,86px); object-fit: contain; object-position: right; background: repeating-linear-gradient(130deg,#ffffff06 0 2px,transparent 2px 8px); }
@@ -216,6 +224,7 @@ body { background: radial-gradient(ellipse at top, #262923, #0d100f 72%); min-he
   .layer:not([hidden]) { animation: reveal .26s ease-out; }
   .shop button { transition: border-color .17s, color .17s; }
 }
+/* 设置弹窗 */
 #preferences { background: #181e1c; border: 1px solid #756744; color: #f5efdf; width: min(394px, 94vw); padding: 26px; }
 #preferences::backdrop { background: #050806b8; backdrop-filter: blur(6px); }
 #preferences h2 { margin: 0 0 22px; }
@@ -228,6 +237,7 @@ body { background: radial-gradient(ellipse at top, #262923, #0d100f 72%); min-he
 .actions button { min-height: 40px; }
 .actions .primary { min-width: 114px; text-align: center; }
 
+/* 手机、窄屏手机和横屏 */
 @media (max-width: 730px) {
   .shell { width: calc(100% - 20px); padding-top: 10px; }
   .brand { font-size: 12px; gap: 5px; letter-spacing: 0; }
@@ -276,6 +286,7 @@ body { background: radial-gradient(ellipse at top, #262923, #0d100f 72%); min-he
   #deploy { min-height: 42px; }
 }
 
+/* 加载状态和性能面板 */
 #loading { width: min(260px, 100%); padding-block: 6px; color: var(--accent); font-size: 14px; }
 #loading-bar { width: 100%; height: 5px; margin: 10px 0; }
 #diagnostics {

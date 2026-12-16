@@ -1,3 +1,4 @@
+// 生涯记录、勋章和结算战报。
 import { accuracy, medals, waveNames, type Game } from './game'
 
 const key = 'outpost-07.career-v1'
@@ -10,9 +11,10 @@ try {
   }
   career.earned = medals.map((_, index) => saved?.earned?.[index] === true)
 } catch {
-  // The high score is stored independently and survives malformed career data.
+  // 最高分单独存储，生涯数据损坏时不受影响。
 }
 
+// 每波结束后只能调用一次，因为通关次数也在这里累加。
 export function saveWave(game: Game) {
   const result = game.results[game.wave]
   if (result.medal) career.earned[game.wave] = true
@@ -21,7 +23,7 @@ export function saveWave(game: Game) {
   try {
     localStorage.setItem(key, JSON.stringify(career))
   } catch {
-    // Retain progress for the open tab when storage is unavailable.
+    // 存储不可用时，进度只在当前页面中保留。
   }
 }
 

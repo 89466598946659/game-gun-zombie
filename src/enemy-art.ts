@@ -5,7 +5,7 @@ import runner from '../assets/runner.webp'
 import boss from '../assets/foreman.webp'
 import heavy from '../assets/heavy.webp'
 
-// x, y, width, height, horizontal pivot. Living poses pivot around the head.
+// 依次为 x、y、宽、高和水平轴心。站立姿势的轴心对准头部。
 const atlasFrames = {
   walker: [
     [111, 5, 151, 323, 74], [396, 4, 156, 316, 78], [692, 10, 158, 318, 75], [982, 14, 162, 314, 74],
@@ -32,6 +32,8 @@ const atlasFrames = {
     [46, 1001, 265, 257, 132], [334, 1023, 265, 235, 132], [620, 1063, 287, 187, 144], [922, 1107, 310, 146, 155],
   ],
 } as const
+// 行走动画每秒播放的帧数。每张图集的第 1、2 行是行走循环，
+// 第 3、4 行是倒地过程，其中开头几帧也用作受击和攻击姿势。
 const stepRate = { walker: 7.6, runner: 12.8, heavy: 5.4, boss: 6.4 }
 const fallStart = 8
 
@@ -52,6 +54,7 @@ export class EnemyArt {
     this.frames = { walker: textures('walker'), runner: textures('runner'), heavy: textures('heavy'), boss: textures('boss') }
   }
 
+  // 精灵按一个单位的高度创建，pose 再按投影后的高度缩放。
   create(kind: EnemyKind) {
     const root = new Container()
     const body = new Sprite(this.frames[kind][0])
@@ -59,6 +62,7 @@ export class EnemyArt {
     return { root, body }
   }
 
+  // 选出行走、攻击、受击或倒地的画面帧，再摆放精灵。
   pose(art: EnemySprite, enemy: Enemy, x: number, y: number, height: number, depthOrder: number) {
     const { root, body } = art
     const frames = this.frames[enemy.kind]
@@ -76,8 +80,9 @@ export class EnemyArt {
     root.zIndex = depthOrder
     body.texture = texture
     body.anchor.copyFrom(texture.defaultAnchor!)
-    // Keep a fixed pixel scale while falling so the prone pose stays low.
+    // 倒地时保持固定的像素比例，让躺倒的姿势贴近地面。
     const scale = 1 / (death === null ? texture.height : frames[0].height)
+    // 每隔一个敌人左右翻转，避免尸群看起来千篇一律。
     body.scale.set(enemy.id % 2 ? -scale : scale, scale)
     const side = enemy.id % 2 ? -1 : 1
     const flinch = death === null ? Math.sin(Math.PI * enemy.hit / 0.2) : 0

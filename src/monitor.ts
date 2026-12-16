@@ -1,6 +1,7 @@
 import type { Renderer } from './render'
 import type { Game } from './game'
 
+// 性能面板（F3）。返回一个逐帧调用的函数，面板隐藏时直接跳过。
 export function monitor(renderer: Renderer) {
   const panel = document.querySelector<HTMLElement>('#diagnostics')!
   const toggle = document.querySelector<HTMLInputElement>('#show-diagnostics')!
@@ -30,6 +31,7 @@ export function monitor(renderer: Renderer) {
     const elapsed = now - start
     if (start) {
       frames++
+      // 取半秒内的平均值，让数字稳定易读。
       if (elapsed < 500) return
     }
     const { backend, resolution, quality, particles } = renderer.diagnostics
