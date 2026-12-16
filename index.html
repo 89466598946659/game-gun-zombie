@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#111311" />
+    <meta name="description" content="第七哨站，一款浏览器里的第一人称僵尸防守游戏。" />
+    <title>第七哨站 · OUTPOST 07</title>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <a class="brand" href="./" aria-label="第七哨站首页"><span class="brand-mark" aria-hidden="true">✥</span><span>OUTPOST<span class="brand-number"> / 07</span></span></a>
+        <div class="top-actions">
+          <button class="small-button" id="mute" type="button" aria-pressed="false">声音 开</button>
+          <button class="small-button" id="pause" type="button" disabled>暂停 <kbd>ESC</kbd></button>
+        </div>
+      </header>
+      <div class="location"><span id="sector"><i></i> 北区 · 废弃采石场</span><span id="objective" hidden></span><span id="phase">等待部署</span></div>
+      <section class="viewport" id="viewport" aria-label="游戏画面">
+        <canvas id="field" aria-label="僵尸防线"></canvas>
+        <div class="edge edge-tl"></div><div class="edge edge-tr"></div><div class="edge edge-bl"></div><div class="edge edge-br"></div>
+        <button id="freeze" class="small-button" type="button" title="每波一次，暂停敌人行动 3 秒" hidden>时停 3 秒</button>
+        <div id="boss" hidden><span id="boss-name"></span><progress id="boss-health" aria-label="矿场监工生命值"></progress></div>
+        <p id="warning" hidden></p>
+        <p class="toast" id="toast" hidden></p>
+        <div class="layer" id="overlay">
+          <section class="panel" id="panel" aria-labelledby="panel-title">
+            <p class="eyebrow"><span></span> QUARRY SECTOR</p>
+            <h1 id="panel-title">第七哨站</h1>
+            <p class="panel-copy">守住五波尸潮，击退矿场监工。每波可时停一次，敌人蓄满进度条就会攻击围栏。</p>
+            <details id="career"><summary id="career-title">防守档案</summary><div id="collection"></div></details>
+            <button type="button" class="primary" id="deploy" disabled>正在加载 <span aria-hidden="true">↗</span></button>
+          </section>
+        </div>
+        <div class="touch" id="touch" hidden>
+          <button class="small-button" id="touch-cycle" type="button" hidden>切枪</button>
+          <button class="small-button" id="touch-zoom" type="button">开镜</button>
+          <button class="small-button" id="touch-reload" type="button">换弹</button>
+        </div>
+      </section>
+      <section class="hud" aria-label="游戏状态">
+        <div class="metric"><p>波次</p><strong id="wave">01</strong><span class="dim"> / 05</span><span class="metric-note" id="remaining" hidden></span><div class="segments" id="segments" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div></div>
+        <div class="metric"><p>防线完整度</p><strong id="health">100</strong><span class="dim">%</span><progress id="health-bar" max="100" value="100" aria-label="防线完整度"></progress></div>
+        <div class="metric"><p id="weapon">巡逻卡宾枪</p><strong id="ammo">10</strong><span class="dim" id="magazine"> / 10</span><span class="metric-note" id="ammo-note">弹匣</span><progress id="reload-bar" aria-label="换弹进度" max="1" hidden></progress></div>
+        <div class="metric"><p>补给点</p><strong id="credits">0</strong><span class="metric-note">最高分 <span id="record">0</span></span></div>
+      </section>
+      <footer class="controls">
+        <span class="desktop-hint"><kbd>鼠标</kbd> 瞄准 <kbd>左键</kbd> 射击 <kbd>右键</kbd> 开镜 <kbd>R</kbd> 换弹 <kbd>1–3 / 滚轮</kbd> 切枪 <kbd>空格</kbd> 时停</span>
+        <span class="touch-hint">轻触目标射击 · 解锁其他武器后可点按切枪</span>
+        <span class="footer-tag">OUTPOST DEFENSE</span>
+      </footer>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
