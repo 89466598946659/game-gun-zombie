@@ -35,20 +35,17 @@ const atlasFrames = {
 const stepRate = { walker: 7.6, runner: 12.8, heavy: 5.4, boss: 6.4 }
 const fallStart = 8
 
+export const enemyImages = { walker, runner, heavy, boss }
+
 export class EnemyArt {
   private readonly frames: Record<EnemyKind, Texture[]>
   private readonly shadow = new GraphicsContext()
     .ellipse(0, 0, 0.25, 0.037).fill('#0b110a24')
     .ellipse(0, 0, 0.18, 0.026).fill('#0b110a3e')
 
-  static async load() {
-    const [w, r, h, b] = await Promise.all([walker, runner, heavy, boss].map(url => Assets.load<Texture>(url)))
-    return new EnemyArt({ walker: w, runner: r, heavy: h, boss: b })
-  }
-
-  private constructor(sheets: Record<EnemyKind, Texture>) {
+  constructor() {
     const textures = (kind: EnemyKind) => atlasFrames[kind].map(([x, y, width, height, headCenter]) => new Texture({
-      source: sheets[kind].source,
+      source: Assets.get<Texture>(enemyImages[kind]).source,
       frame: new Rectangle(x, y, width, height),
       defaultAnchor: { x: headCenter / width, y: 1 },
     }))
@@ -82,6 +79,12 @@ export class EnemyArt {
     // Keep a fixed pixel scale while falling so the prone pose stays low.
     const scale = 1 / (death === null ? texture.height : frames[0].height)
     body.scale.set(enemy.id % 2 ? -scale : scale, scale)
+    const side = enemy.id % 2 ? -1 : 1
+    const flinch = death === null ? Math.sin(Math.PI * enemy.hit / 0.2) : 0
+    const collapse = death === null ? 0 : Math.min(1, death / 0.56)
+    body.rotation = side * (0.035 * flinch + 0.045 * Math.sin(Math.PI * collapse))
+    body.x = side * (0.04 * flinch + collapse * 0.06)
+    body.y = -0.018 * Math.sin(Math.PI * collapse)
     body.tint = enemy.hit > 0.13 && (death ?? 0) < 0.07 ? 0xffb097 : enraged(enemy) ? 0xff8966 : 0xe6e7dc
   }
 }

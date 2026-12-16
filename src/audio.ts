@@ -10,11 +10,23 @@ type Cue = 'alarm' | 'freeze' | 'hit' | 'headshot' | 'reload' | 'empty' | 'loade
 
 export class GameAudio {
   private silent = false
+  private level = 1
+  private master?: GainNode
+
+  set volume(value: number) {
+    this.level = value
+    if (this.master) this.master.gain.setTargetAtTime(value, this.master.context.currentTime, 0.015)
+  }
   private playing = false
   private nextStep = 0
   private nextGroan = 1
   private nextBeat = 0
   private wind?: AudioBufferSourceNode
+  private rain?: AudioBufferSourceNode
+  private rainGain?: GainNode
+  private nextNote = 0
+  private note = 0
+  private lastTime = 0
 
   get muted() { return this.silent }
   set muted(value: boolean) {
@@ -32,9 +44,12 @@ export class GameAudio {
     this.output.disconnect()
     this.wind?.stop()
     this.wind = undefined
+    this.rain?.stop()
+    this.rain = undefined
+    this.rainGain = undefined
     if (this.silent || !this.playing) return
     const context = this.context
-    this.output.connect(context.destination)
+    this.output.connect(this.master!)
     const wind = context.createBufferSource()
     wind.buffer = this.noise!
     wind.loop = true
@@ -46,6 +61,19 @@ export class GameAudio {
     wind.connect(filter).connect(gain).connect(this.output)
     wind.start()
     this.wind = wind
+
+    const rain = context.createBufferSource()
+    rain.buffer = this.noise!
+    rain.loop = true
+    rain.playbackRate.value = 0.73
+    const band = context.createBiquadFilter()
+    band.type = 'bandpass'
+    band.frequency.value = 2200
+    this.rainGain = context.createGain()
+    this.rainGain.gain.value = 0
+    rain.connect(band).connect(this.rainGain).connect(this.output)
+    rain.start()
+    this.rain = rain
   }
 
   update(game: Game, dt: number) {
@@ -53,6 +81,23 @@ export class GameAudio {
     if (!context || this.muted) return
     const now = context.currentTime
     if (this.wind) this.wind.playbackRate.value = 0.9 + 0.22 * Math.sin(now * 0.6)
+    const rain = game.wave === 4 ? 0.052 : game.wave === 3 ? 0.032 : 0
+    if (this.rainGain) this.rainGain.gain.value = rain
+    if (game.elapsed < this.lastTime) this.note = this.nextNote = 0
+    if (game.wave === 4 && game.elapsed % 9 >= 4.38 && this.lastTime % 9 < 4.38) {
+      this.noiseBurst(context, now, 0.94, 'lowpass', 315, 60, 0.4)
+      this.tone(context, now, 73, 32, 1.45, 0.11, 'sine')
+    }
+    this.lastTime = game.elapsed
+    this.nextNote -= dt
+    if (this.nextNote <= 0) {
+      const urgent = game.attackers > 0 || game.rushUntil > game.elapsed || !!game.boss
+      this.nextNote = urgent ? 0.38 : 0.77 - game.wave * 0.06
+      const pitch = [73.42, 110, 146.83, 110, 69.3, 110, 130.81, 98][this.note % 8]
+      this.tone(context, now, pitch, pitch * 0.99, 1.15, urgent ? 0.048 : 0.029, 'sine')
+      if (this.note % 4 === 0) this.tone(context, now, pitch * 2, pitch * 2.01, 2.4, 0.019, 'triangle')
+      this.note++
+    }
     this.nextBeat -= dt
     this.nextGroan -= dt
     this.nextStep -= dt
@@ -90,6 +135,9 @@ export class GameAudio {
     if (this.muted || !window.AudioContext) return
     if (!this.context) {
       this.context = new AudioContext()
+      this.master = this.context.createGain()
+      this.master.gain.value = this.level
+      this.master.connect(this.context.destination)
       this.output = this.context.createDynamicsCompressor()
       this.output.threshold.value = -14
       this.output.ratio.value = 5

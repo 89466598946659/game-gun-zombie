@@ -1,74 +1,17 @@
-export const weapons = [
-  { name: '巡逻卡宾枪', capacity: 10, damage: 1, recover: 0.24, reload: 1.05, price: 0, scopeZoom: 2.25, kick: 1 },
-  { name: '连发步枪', capacity: 18, damage: 1, recover: 0.15, reload: 1.3, price: 55, scopeZoom: 1.75, kick: 0.68 },
-  { name: '重型狙击枪', capacity: 5, damage: 3, recover: 0.58, reload: 1.5, price: 75, scopeZoom: 3.5, kick: 1.55 },
-] as const
+import { weapons } from './config/weapons.ts'
+import { enemyTypes, attackSeconds, type EnemyKind } from './config/enemies.ts'
+import { upgrades, repairCost, repairAmount, obstacleStart, type Upgrade } from './config/upgrades.ts'
+import { waves, totalWaves, rushStart, rushSize, pacing, spawnGap } from './config/waves.ts'
+import {
+  accuracyGoal, streakGoal, streakWindow, streakBonusStep, maxStreakBonus, freezeDuration,
+  criticalBonus, criticalMultiplier, waveBonus, rageSpeed, switchDelay,
+} from './config/gameplay.ts'
 
-export const enemyTypes = {
-  walker: { speed: 0.052, hp: 2, damage: 8, bounty: 10, height: 1 },
-  runner: { speed: 0.087, hp: 1, damage: 12, bounty: 13, height: 0.91 },
-  boss: { speed: 0.039, hp: 60, damage: 32, bounty: 100, height: 1.48 },
-  heavy: { speed: 0.038, hp: 5, damage: 21, bounty: 24, height: 1.2 },
-}
-export const attackSeconds = { walker: 2, runner: 1.5, heavy: 2.6, boss: 2.5 }
-export const repairCost = 30
-export const upgrades = {
-  armor: { name: '加固围栏', prices: [95, 165], step: 15 },
-  obstacle: { name: '减速障碍', prices: [80, 145], step: 20 },
-} as const
-export type Upgrade = keyof typeof upgrades
-export const obstacleStart = 0.7
-export type EnemyKind = keyof typeof enemyTypes
-const waves: readonly (readonly EnemyKind[])[] = [
-  [
-    'walker', 'walker', 'walker', 'runner', 'walker',
-    'walker', 'runner', 'walker', 'walker', 'walker', 'runner',
-  ],
-  [
-    'walker', 'runner', 'walker', 'walker', 'runner',
-    'walker', 'walker', 'runner', 'walker', 'walker',
-    'runner', 'walker', 'runner', 'walker',
-  ],
-  [
-    'walker', 'runner', 'heavy', 'walker', 'runner',
-    'walker', 'heavy', 'runner', 'walker', 'walker',
-    'runner', 'heavy', 'walker', 'runner', 'walker', 'heavy', 'walker',
-  ],
-  [
-    'runner', 'walker', 'heavy', 'walker', 'runner',
-    'walker', 'heavy', 'runner', 'walker', 'heavy',
-    'runner', 'walker', 'runner', 'heavy', 'walker',
-    'runner', 'walker', 'heavy', 'runner', 'walker',
-  ],
-  [
-    'runner', 'heavy', 'walker', 'runner', 'walker',
-    'heavy', 'runner', 'runner', 'heavy', 'walker',
-    'runner', 'boss', 'walker', 'runner', 'walker',
-    'heavy', 'runner', 'walker', 'runner', 'heavy',
-    'walker', 'runner', 'heavy', 'walker',
-  ],
-]
-export const waveNames = ['初次接触', '双路突袭', '重型护卫', '集群围攻', '矿场监工']
-export const freezeDuration = 3
+export { weapons, enemyTypes, attackSeconds, upgrades, repairCost, repairAmount, obstacleStart, totalWaves, freezeDuration }
+export type { EnemyKind, Upgrade }
+export { conditions, waveNames } from './config/waves.ts'
+export { medals } from './config/gameplay.ts'
 
-// Redistribute the gaps within each group without shortening the whole wave.
-function spawnGap(wave: number, count: number) {
-  const base = 2.55 - wave * 0.24
-  const rest = count % 5 === 0 ? 1.1 : 0
-  if (wave === 1) return rest + (count % 2 ? 0.55 : 2 * base - 0.55)
-  if (wave === 2) {
-    const roster = waves[wave]
-    if (roster[count - 1] === 'heavy') return rest + 0.45
-    if (roster[count - 2] === 'heavy') return rest + 2 * base - 0.45
-  }
-  if (wave === 3) return rest + (count % 4 ? 0.52 : 4 * base - 3 * 0.52)
-  return base + rest
-}
-
-export const totalWaves = waves.length
-const streakWindow = 3.5
-const streakBonusStep = 5
-const maxStreakBonus = 20
 export type Phase = 'ready' | 'playing' | 'shop' | 'paused' | 'lost' | 'won'
 
 export interface Enemy {
@@ -76,6 +19,7 @@ export interface Enemy {
   kind: EnemyKind
   hp: number
   lane: number
+  route: number
   progress: number
   age: number
   attack: number
@@ -86,14 +30,6 @@ export interface Enemy {
 export function enraged(enemy: Enemy) {
   return enemy.kind === 'boss' && enemy.hp > 0 && enemy.hp <= enemyTypes.boss.hp / 2
 }
-
-export const medals = [
-  { name: '稳扎稳打', goal: '命中率达到 80%' },
-  { name: '势如破竹', goal: '达成 6 连杀' },
-  { name: '固若金汤', goal: '本波防线零损伤' },
-  { name: '逆流而上', goal: '本波不用时停' },
-  { name: '拒之门外', goal: '监工抵达围栏前将其击退' },
-] as const
 
 function emptyStats() {
   return { kills: 0, shots: 0, hits: 0, damage: 0, bestStreak: 0 }
@@ -111,8 +47,8 @@ export class Game {
   get challenge() {
     const stats = this.waveStats
     switch (this.wave) {
-      case 0: return { met: accuracy(stats) >= 80, status: `当前 ${accuracy(stats)}%` }
-      case 1: return { met: stats.bestStreak >= 6, status: `最高 ${stats.bestStreak} 连杀` }
+      case 0: return { met: accuracy(stats) >= accuracyGoal, status: `当前 ${accuracy(stats)}%` }
+      case 1: return { met: stats.bestStreak >= streakGoal, status: `最高 ${stats.bestStreak} 连杀` }
       case 2: return { met: !stats.damage, status: `损失 ${stats.damage}%` }
       case 3: return { met: this.freezeReady, status: this.freezeReady ? '未使用' : '已使用' }
       default: return { met: this.bossState === '已拦截', status: this.bossState }
@@ -157,19 +93,58 @@ export class Game {
   recover = 0
   reloading = 0
   impact = 0
-  private nextSpawn = 0.9
+  elapsed = 0
+  rushUntil = 0
+  readonly impacts: { lane: number; time: number }[] = []
+  private nextSpawn: number = pacing.firstSpawn
   private spawned = 0
   private streakTime = 0
+  private readonly random: () => number
 
+  constructor(random = Math.random) {
+    this.random = random
+  }
+
+  private enter(kind: EnemyKind) {
+    const candidates = [-0.94, -0.63, -0.32, 0, 0.32, 0.63, 0.94]
+    let lane = 0
+    let best = -Infinity
+    if (kind !== 'boss') {
+      for (const candidate of candidates) {
+        let score = this.random()
+        for (const e of this.enemies) {
+          if (e.death !== null || e.progress > 0.6) continue
+          score -= Math.max(0, 1 - Math.abs(e.lane - candidate)) * (1 - e.progress) * 2
+        }
+        if (score > best) {
+          best = score
+          lane = candidate
+        }
+      }
+    }
+    this.enemies.push({
+      id: this.spawned++, kind, lane, route: lane * 0.8 + (this.random() - 0.5) * 0.4,
+      hp: enemyTypes[kind].hp, progress: 0, attack: 0, age: 0, hit: 0, death: null,
+    })
+  }
+
+  private advanceLane(enemy: Enemy, dt: number) {
+    let steer = (enemy.route - enemy.lane) * 0.35
+    for (const other of this.enemies) {
+      if (other === enemy || other.death !== null || Math.abs(other.progress - enemy.progress) > 0.18) continue
+      const distance = enemy.lane - other.lane
+      const gap = 0.33 + enemy.progress * 0.12
+      const side = Math.sign(distance) || (enemy.id > other.id ? 1 : -1)
+      steer += side * Math.max(0, gap - Math.abs(distance)) * 2
+    }
+    enemy.lane = Math.max(-1, Math.min(1, enemy.lane + Math.max(-0.22, Math.min(0.22, steer)) * dt))
+  }
+
+  get streakFraction() { return this.streakTime / streakWindow }
   get weapon() { return weapons[this.weaponIndex] }
   get ammo() { return this.magazines[this.weaponIndex] }
-  get remainingEnemies() {
-    let remaining = waves[this.wave].length - this.spawned
-    for (const enemy of this.enemies) {
-      if (enemy.death === null) remaining++
-    }
-    return remaining
-  }
+  get livingEnemies() { return this.spawned - this.waveStats.kills }
+  get remainingEnemies() { return waves[this.wave].length - this.waveStats.kills }
 
   startWave() {
     if (this.phase !== 'ready' && this.phase !== 'shop') return
@@ -178,8 +153,10 @@ export class Game {
     this.impact = 0
     this.freezeReady = true
     this.frozen = 0
+    this.elapsed = this.rushUntil = 0
+    this.impacts.length = 0
     this.spawned = 0
-    this.nextSpawn = 0.9
+    this.nextSpawn = pacing.firstSpawn
     this.recover = 0
     this.reloading = 0
     this.streak = 0
@@ -201,15 +178,20 @@ export class Game {
       if (this.reloading === 0) this.magazines[this.weaponIndex] = this.weapon.capacity
     }
     const roster = waves[this.wave]
+    this.elapsed += worldDt
+    while (this.impacts.length && this.elapsed - this.impacts[0].time > 0.55) this.impacts.shift()
     this.nextSpawn -= worldDt
-    if (this.spawned < roster.length && this.nextSpawn <= 0) {
-      const kind = roster[this.spawned]
-      const lane = kind === 'boss' ? 0 : ((this.spawned * 3 + this.wave * 2) % 7 - 3) / 3
-      this.enemies.push({
-        id: this.spawned++, kind, lane, hp: enemyTypes[kind].hp,
-        progress: 0, attack: 0, age: 0, hit: 0, death: null,
-      })
-      this.nextSpawn = spawnGap(this.wave, this.spawned)
+    const living = this.livingEnemies
+    if (this.spawned && !living) this.nextSpawn = Math.min(this.nextSpawn, this.wave < 2 ? pacing.earlyWait : pacing.lateWait)
+    // Give an overwhelmed player breathing room during the final wave.
+    const crowded = this.wave === totalWaves - 1 && living >= pacing.finalLimit
+    if (worldDt > 0 && !crowded && this.spawned < roster.length && this.nextSpawn <= 0) {
+      const rush = rushStart[this.wave]
+      if (this.spawned === rush) this.rushUntil = this.elapsed + pacing.rushDuration
+      this.enter(roster[this.spawned])
+      const grouped = this.spawned > rush && this.spawned < rush + rushSize[this.wave]
+      const gap = grouped ? pacing.rushGap : spawnGap(this.wave, this.spawned)
+      this.nextSpawn = gap * (1 - pacing.jitter + this.random() * 2 * pacing.jitter)
     }
     for (const enemy of this.enemies) {
       if (enemy.death !== null) {
@@ -217,12 +199,13 @@ export class Game {
         continue
       }
       const type = enemyTypes[enemy.kind]
-      const movement = worldDt * (enraged(enemy) ? 1.65 : 1)
+      const movement = worldDt * (enraged(enemy) ? rageSpeed : 1)
       enemy.age += movement
       enemy.hit = Math.max(0, enemy.hit - dt)
       if (enemy.progress < 1) {
+        this.advanceLane(enemy, movement)
         const slow = enemy.progress >= obstacleStart ? this.levels.obstacle * upgrades.obstacle.step / 100 : 0
-        const speed = (type.speed + 0.0025 * this.wave) * (1 - slow)
+        const speed = (type.speed + pacing.speedStep * this.wave) * (1 - slow)
         enemy.progress = Math.min(1, enemy.progress + speed * movement)
         if (enemy.kind === 'boss' && enemy.progress === 1) this.bossState = '已抵达'
         continue
@@ -234,6 +217,7 @@ export class Game {
         const damage = Math.min(this.health, Math.round(type.damage * multiplier))
         this.waveStats.damage += damage
         this.health -= damage
+        this.impacts.push({ lane: enemy.lane, time: this.elapsed })
         this.impact = 0.5
       }
     }
@@ -246,7 +230,7 @@ export class Game {
     if (!cleared) this.phase = 'lost'
     else if (this.wave + 1 === totalWaves) this.phase = 'won'
     else {
-      this.credits += 15
+      this.credits += waveBonus
       this.phase = 'shop'
     }
   }
@@ -265,7 +249,7 @@ export class Game {
     this.recover = this.weapon.recover
     if (!enemy || enemy.death !== null) return 'miss'
     this.waveStats.hits++
-    enemy.hp -= this.weapon.damage * (head ? 2 : 1)
+    enemy.hp -= this.weapon.damage * (head ? criticalMultiplier : 1)
     enemy.hit = 0.20
     if (enemy.hp > 0) return 'hit'
     if (enemy.kind === 'boss' && enemy.progress < 1) this.bossState = '已拦截'
@@ -275,7 +259,7 @@ export class Game {
     this.streak++
     this.waveStats.bestStreak = Math.max(this.waveStats.bestStreak, this.streak)
     this.streakTime = streakWindow
-    const reward = enemyTypes[enemy.kind].bounty + (head ? 5 : 0)
+    const reward = enemyTypes[enemy.kind].bounty + (head ? criticalBonus : 0)
     this.score += reward + Math.min((this.streak - 1) * streakBonusStep, maxStreakBonus)
     this.credits += reward
     return head ? 'critical' : 'kill'
@@ -291,7 +275,7 @@ export class Game {
     if (!this.unlocked[index] || this.weaponIndex === index) return
     this.weaponIndex = index
     this.reloading = 0
-    this.recover = Math.max(this.recover, 0.2)
+    this.recover = Math.max(this.recover, switchDelay)
   }
 
   buy(index: number) {
@@ -315,6 +299,6 @@ export class Game {
   repair() {
     if (this.phase !== 'shop' || this.credits < repairCost || this.health === 100) return
     this.credits -= repairCost
-    this.health = Math.min(100, this.health + 25)
+    this.health = Math.min(100, this.health + repairAmount)
   }
 }

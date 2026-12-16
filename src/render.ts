@@ -1,8 +1,9 @@
-import { Application, Assets, Container, GraphicsContext, FillGradient, Graphics, Sprite, type Texture } from 'pixi.js'
+import { Application, Assets, RendererType, Container, GraphicsContext, FillGradient, Graphics, Sprite, type Texture } from 'pixi.js'
+import { Weather } from './weather'
 import quarryUrl from '../assets/quarry.webp'
 import { enemyTypes, type Enemy, type Game } from './game'
-import { EnemyArt, type EnemySprite } from './enemy-art'
-import { loadWeapons, createMuzzleFlash } from './weapon-art'
+import { EnemyArt, enemyImages, type EnemySprite } from './enemy-art'
+import { createWeapons, weaponImages, createMuzzleFlash } from './weapon-art'
 
 export interface Point { x: number; y: number }
 interface Target { enemy: Enemy; x: number; y: number; h: number }
@@ -13,6 +14,7 @@ interface EnemyView {
 }
 
 export class Renderer {
+  private readonly weather = new Weather()
   private readonly scene = new Container()
   private readonly scopeScene = new Container()
   private readonly backdrop = new Graphics()
@@ -32,10 +34,40 @@ export class Renderer {
   private damageGradient?: FillGradient
   private readonly background: Sprite
   private readonly scopedBackground: Sprite
+  crosshair = 'cross'
+  private lowQuality = false
+
+  setQuality(low: boolean) {
+    if (this.lowQuality === low) return
+    this.lowQuality = low
+    this.resize()
+  }
+
   private width = 0
   private height = 0
 
-  static async create(canvas: HTMLCanvasElement, viewport: HTMLElement) {
+  get diagnostics() {
+    const { type, canvas } = this.app.renderer
+    return {
+      backend: type === RendererType.WEBGL ? 'WebGL' : type === RendererType.CANVAS ? 'Canvas' : 'WebGPU',
+      resolution: `${canvas.width} × ${canvas.height}`,
+      quality: this.lowQuality ? '流畅' : '高清',
+      particles: this.weather.particleCount,
+    }
+  }
+
+  static async create(canvas: HTMLCanvasElement, viewport: HTMLElement, progress: (value: number) => void) {
+    // Complete all requests before offering retry so earlier progress cannot leak into the next attempt.
+    const urls = [quarryUrl, ...Object.values(enemyImages), ...weaponImages]
+    let loaded = 0
+    const results = await Promise.allSettled(urls.map(async url => {
+      await Assets.load<Texture>(url)
+      progress(++loaded / (urls.length + 1))
+    }))
+    const failure = results.find(result => result.status === 'rejected')
+    if (failure?.status === 'rejected') throw failure.reason
+
+
     const app = new Application()
     await app.init({
       canvas,
@@ -45,26 +77,23 @@ export class Renderer {
       backgroundColor: '#3d443b',
       preference: ['webgl', 'canvas'],
     })
-    const [texture, enemyArt, weapons] = await Promise.all([
-      Assets.load<Texture>(quarryUrl),
-      EnemyArt.load(),
-      loadWeapons(),
-    ])
-    return new Renderer(app, viewport, texture, enemyArt, weapons)
+    const renderer = new Renderer(app, viewport)
+    progress(1)
+    return renderer
   }
 
-  private constructor(
-    private readonly app: Application,
-    private readonly viewport: HTMLElement,
-    texture: Texture,
-    private readonly enemyArt: EnemyArt,
-    private readonly weapons: Awaited<ReturnType<typeof loadWeapons>>,
-  ) {
+  private readonly enemyArt = new EnemyArt()
+  private readonly weapons = createWeapons()
+
+  private constructor(private readonly app: Application, private readonly viewport: HTMLElement) {
+    const texture = Assets.get<Texture>(quarryUrl)
     this.background = new Sprite(texture)
     this.scopedBackground = new Sprite(texture)
-    this.scene.addChild(this.background, this.enemies, new Graphics(this.fence), new Graphics(this.warnings))
-    this.scopeScene.addChild(this.backdrop, this.scopedBackground, this.scopedEnemies,
-      new Graphics(this.fence), new Graphics(this.warnings))
+    const { normal, scoped } = this.weather
+    this.scene.addChild(this.background, normal.back, this.enemies, new Graphics(this.fence),
+      normal.front, new Graphics(this.warnings))
+    this.scopeScene.addChild(this.backdrop, this.scopedBackground, scoped.back, this.scopedEnemies,
+      new Graphics(this.fence), scoped.front, new Graphics(this.warnings))
     this.scopeScene.mask = this.scopeMask
     const { core, smoke, casing } = this.muzzleFlash
     this.weapon.addChild(...this.weapons.map(weapon => weapon.art), smoke, core, casing)
@@ -90,7 +119,7 @@ export class Renderer {
     this.fenceState = ''
     this.width = width
     this.height = height
-    this.app.renderer.resize(width, height, Math.min(2, devicePixelRatio || 1))
+    this.app.renderer.resize(width, height, Math.min(this.lowQuality ? 1 : 2, devicePixelRatio || 1))
 
     const scale = Math.max(width / this.background.texture.width, height / this.background.texture.height)
     for (const background of [this.background, this.scopedBackground]) {
@@ -119,11 +148,13 @@ export class Renderer {
   }
 
   private targets(enemies: Enemy[]): Target[] {
+    const laneWidth = Math.min(this.width * 0.36, this.height * 0.68)
+    // In portrait the sprites still scale with height. Spread the distant lanes accordingly.
+    const farWidth = Math.min(laneWidth * 0.48, Math.max(laneWidth * 0.23, this.height * 0.125))
     return enemies.map(enemy => {
       const depth = 1 / (1 - enemy.progress * 0.88)
       const h = this.height * (0.055 + 0.048 * depth) * enemyTypes[enemy.kind].height
-      const laneWidth = Math.min(this.width * 0.36, this.height * 0.68)
-      const x = this.width * 0.51 + laneWidth * enemy.lane * (0.23 + enemy.progress * 0.77)
+      const x = this.width * 0.51 + enemy.lane * (farWidth + (laneWidth - farWidth) * enemy.progress)
         + Math.sin(enemy.age * 1.8 + enemy.id) * h * 0.11 * Math.min(1, (1 - enemy.progress) * 6)
       const y = this.height * 0.56 + this.height * 0.38 * (depth - 1) / (1 / 0.12 - 1)
       return { enemy, x, y, h }
@@ -171,7 +202,9 @@ export class Renderer {
     }
 
     const targets = this.targets(game.enemies)
-    this.drawEnemies(targets)
+    const tint = this.weather.draw(game, this.width, this.height, motion, scopeVisible, this.lowQuality)
+    this.background.tint = this.scopedBackground.tint = tint
+    this.drawEnemies(targets, scopeVisible)
     this.drawFence(game, targets)
     this.weapon.visible = playing ? zoom < 1 : game.phase === 'ready'
     if (this.weapon.visible) {
@@ -235,7 +268,7 @@ export class Renderer {
     }
   }
 
-  private drawEnemies(targets: Target[]) {
+  private drawEnemies(targets: Target[], scopeVisible: boolean) {
     const active = new Set<number>()
     for (const [index, target] of targets.entries()) {
       const { enemy, x, y, h } = target
@@ -250,7 +283,7 @@ export class Renderer {
         this.enemyViews.set(enemy.id, view)
       }
       this.enemyArt.pose(view.normal, enemy, x, y, h, index)
-      this.enemyArt.pose(view.scoped, enemy, x, y, h, index)
+      if (scopeVisible) this.enemyArt.pose(view.scoped, enemy, x, y, h, index)
     }
     for (const [id, view] of this.enemyViews) {
       if (active.has(id)) continue
@@ -303,19 +336,27 @@ export class Renderer {
     const graphic = this.reticle
     graphic.position.copyFrom(aim)
     graphic.clear()
-      .moveTo(-reach, 0).lineTo(-gap, 0)
-      .moveTo(gap, 0).lineTo(reach, 0)
-      .moveTo(0, -reach).lineTo(0, -gap)
-      .moveTo(0, gap).lineTo(0, reach)
-    if (zoom > 0.8) {
-      for (const side of [-1, 1]) {
-        for (let i = 1; i <= 4; i++) {
-          const offset = side * i * reach / 5
-          graphic.moveTo(offset, -3).lineTo(offset, 3).moveTo(-3, offset).lineTo(3, offset)
+    if (this.crosshair === 'ring') {
+      graphic.circle(0, 0, gap + 4).stroke({ color: '#121713', width: 3 })
+        .circle(0, 0, gap + 4).stroke({ color: '#aae8d3', width: 1.5 })
+    } else if (this.crosshair === 'dot') {
+      graphic.circle(0, 0, 3.5).fill('#111611').circle(0, 0, 2).fill('#ffbb57')
+    } else {
+      graphic
+        .moveTo(-reach, 0).lineTo(-gap, 0)
+        .moveTo(gap, 0).lineTo(reach, 0)
+        .moveTo(0, -reach).lineTo(0, -gap)
+        .moveTo(0, gap).lineTo(0, reach)
+      if (zoom > 0.8) {
+        for (const side of [-1, 1]) {
+          for (let i = 1; i <= 4; i++) {
+            const offset = side * i * reach / 5
+            graphic.moveTo(offset, -3).lineTo(offset, 3).moveTo(-3, offset).lineTo(3, offset)
+          }
         }
       }
+      graphic.stroke({ color: zoom > 0.5 ? '#141911' : '#efeddb', width: 1 })
     }
-    graphic.stroke({ color: zoom > 0.5 ? '#141911' : '#efeddb', width: 1 })
     if (hit > 0) {
       for (const dx of [-1, 1]) {
         for (const dy of [-1, 1]) {

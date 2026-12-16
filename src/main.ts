@@ -1,6 +1,9 @@
 import './style.css'
+import { monitor } from './monitor'
+import { configure } from './preferences'
+import { weaponImages } from './weapon-art'
 import { drawCollection, reportCard, saveWave } from './report'
-import { Game, accuracy, medals, enemyTypes, enraged, waveNames, repairCost, totalWaves, upgrades, weapons, type Phase } from './game'
+import { Game, conditions, accuracy, medals, enemyTypes, enraged, waveNames, repairAmount, freezeDuration, repairCost, totalWaves, upgrades, weapons, type Phase } from './game'
 import { Renderer } from './render'
 import { GameAudio } from './audio'
 
@@ -17,11 +20,34 @@ const phaseLabel = element('phase')
 const sector = element('sector')
 const objective = element('objective')
 drawCollection(element('career-title'), element('collection'))
-const renderer = await Renderer.create(canvas, viewport).catch((error: unknown) => {
-  phaseLabel.textContent = '画面加载失败'
-  deployButton.textContent = '请刷新重试'
-  throw error
-})
+async function boot() {
+  const bar = element<HTMLProgressElement>('loading-bar')
+  const label = element('loading-label')
+  function progress(value: number) {
+    bar.value = Math.round(value * 100)
+    label.textContent = `正在加载 ${bar.value}%`
+  }
+  const retry = element<HTMLButtonElement>('retry')
+  while (true) {
+    retry.hidden = true
+    progress(0)
+    try {
+      const result = await Renderer.create(canvas, viewport, progress)
+      element('loading').hidden = true
+      element('actions').inert = false
+      deployButton.hidden = false
+      return result
+    } catch (error) {
+      console.error('游戏加载失败', error)
+      label.textContent = '加载失败，请检查网络后重试'
+      retry.hidden = false
+      await new Promise<void>(resolve => retry.addEventListener('click', () => resolve(), { once: true }))
+    }
+  }
+}
+
+const renderer = await boot()
+const trackFrame = monitor(renderer)
 const audio = new GameAudio()
 const overlay = element('overlay')
 const panel = element('panel')
@@ -36,7 +62,10 @@ const bossLabel = element('boss-name')
 const bossHealth = element<HTMLProgressElement>('boss-health')
 
 function freeze() {
-  if (game.freeze()) audio.play('freeze')
+  if (game.freeze()) {
+    hudDirty = true
+    audio.play('freeze')
+  }
 }
 const zoomButton = element<HTMLButtonElement>('touch-zoom')
 const reloadButton = element<HTMLButtonElement>('touch-reload')
@@ -52,6 +81,14 @@ const ammoNote = element('ammo-note')
 const credits = element('credits')
 const record = element('record')
 const segments = Array.from(element('segments').children)
+const shell = element('shell')
+const combat = element('combat')
+const score = element('score')
+const combo = element('combo')
+const streak = element('streak')
+const chain = element<HTMLProgressElement>('chain')
+const floats = element('floats')
+const intro = element('intro')
 const recordKey = 'outpost-07.high-score'
 
 let game = new Game()
@@ -75,12 +112,41 @@ try {
   // Storage can be unavailable in private or embedded sessions.
 }
 
+element('home-best').textContent = String(best)
+const preferences = configure(shell, renderer, audio, () => {
+  if (game.phase === 'playing') togglePause()
+})
+
 function setText(node: HTMLElement, value: string | number) {
   const text = String(value)
   if (node.textContent !== text) node.textContent = text
 }
 
+function setHidden(node: HTMLElement, hidden: boolean) {
+  if (node.hidden !== hidden) node.hidden = hidden
+}
+
+let hudDirty = true
+let lastAttackers = -1
+let lastRush = false
+let lastTenth = -1
+
 function syncHud() {
+  hudDirty = false
+  lastAttackers = game.attackers
+  lastRush = game.rushUntil > game.elapsed
+  if (game.phase === 'playing') {
+    setText(score, game.score)
+    setHidden(combo, game.streak < 2)
+    if (!combo.hidden) {
+      if (streak.textContent !== String(game.streak) && !reducedMotion.matches) {
+        streak.animate([{ transform: 'scale(1.55)' }, { transform: 'scale(1)' }], 200)
+      }
+      setText(streak, game.streak)
+    }
+    healthNumber.classList.toggle('critical', game.health <= 30)
+    setText(phaseLabel, lastRush ? '警报 · 尸潮来袭' : `${waveNames[game.wave]} · ${conditions[game.wave]}`)
+  }
   if (!objective.hidden) {
     const { met, status } = game.challenge
     setText(objective, `${met ? '◆' : '◇'} ${medals[game.wave].goal} · ${status}`)
@@ -89,20 +155,20 @@ function syncHud() {
   setText(waveNumber, String(game.wave + 1).padStart(2, '0'))
   if (!remaining.hidden) setText(remaining, `剩余 ${game.remainingEnemies}`)
   const boss = game.boss
-  bossPanel.hidden = game.phase !== 'playing' || !boss
+  setHidden(bossPanel, game.phase !== 'playing' || !boss)
   if (boss) {
-    bossHealth.max = enemyTypes.boss.hp
-    bossHealth.value = boss.hp
+    if (bossHealth.max !== enemyTypes.boss.hp) bossHealth.max = enemyTypes.boss.hp
+    if (bossHealth.value !== boss.hp) bossHealth.value = boss.hp
     bossPanel.classList.toggle('rage', enraged(boss))
     setText(bossLabel, `矿场监工${enraged(boss) ? ' · 狂暴' : ''}   ${boss.hp} / ${bossHealth.max}`)
   }
-  freezeButton.disabled = !game.freezeReady || !game.enemies.some(e => e.death === null)
-  setText(freezeButton, game.frozen > 0 ? `时停 ${game.frozen.toFixed(1)}s` : game.freezeReady ? '时停 3 秒' : '时停已用')
-  viewport.classList.toggle('frozen', game.frozen > 0 && game.phase === 'playing')
-  const attackers = game.attackers
-  warning.hidden = game.phase !== 'playing' || !attackers
+  const disabled = !game.freezeReady || !game.livingEnemies
+  if (freezeButton.disabled !== disabled) freezeButton.disabled = disabled
+  syncFreeze()
+  const attackers = lastAttackers
+  setHidden(warning, game.phase !== 'playing' || !attackers)
   if (attackers) setText(warning, `围栏受袭 ×${attackers}`)
-  cycle.hidden = !game.unlocked.slice(1).includes(true)
+  setHidden(cycle, !game.unlocked.includes(true, 1))
   setText(healthNumber, game.health)
   if (healthBar.value !== game.health) healthBar.value = game.health
   setText(weaponName, game.weapon.name)
@@ -110,12 +176,28 @@ function syncHud() {
   setText(magazine, ` / ${game.weapon.capacity}`)
   const low = game.ammo <= game.weapon.capacity * 0.2 && !game.reloading
   ammoNumber.classList.toggle('low', low)
-  reloadBar.hidden = game.reloading === 0
-  if (game.reloading) reloadBar.value = 1 - game.reloading / game.weapon.reload
+  setHidden(reloadBar, game.reloading === 0)
   setText(ammoNote, game.reloading > 0 ? '换弹中' : low ? '弹量低' : scope ? `${game.weapon.scopeZoom}× 开镜` : '弹匣')
   setText(credits, game.credits)
   setText(record, best)
   segments.forEach((segment, index) => segment.classList.toggle('done', index <= game.wave))
+}
+
+function syncFreeze() {
+  lastTenth = Math.ceil(game.frozen * 10)
+  const countdown = lastTenth > 0
+  const label = game.freezeReady ? `时停 ${freezeDuration} 秒` : '时停已用'
+  setText(freezeButton, countdown ? `时停 ${(lastTenth / 10).toFixed(1)}s` : label)
+  viewport.classList.toggle('frozen', countdown && game.phase === 'playing')
+}
+
+// Discrete events invalidate the HUD. Only active progress bars need frame-rate updates.
+function updateHud() {
+  if (game.phase !== 'playing') return
+  if (hudDirty || game.attackers !== lastAttackers || (game.rushUntil > game.elapsed) !== lastRush) syncHud()
+  if (Math.ceil(game.frozen * 10) !== lastTenth) syncFreeze()
+  if (game.streak >= 2 && chain.value !== game.streakFraction) chain.value = game.streakFraction
+  if (game.reloading) reloadBar.value = 1 - game.reloading / game.weapon.reload
 }
 
 function updateRecord() {
@@ -197,6 +279,7 @@ function drawShop() {
     const button = makeButton(name, () => {
       action()
       drawShop()
+      syncHud()
     }, 'small-button')
     button.disabled = typeof price === 'number' ? game.credits < price : price !== '装备'
     const note = document.createElement('small')
@@ -206,12 +289,18 @@ function drawShop() {
     description.textContent = detail
     button.append(description, note)
     options.append(button)
+    return button
   }
   for (const [index, weapon] of weapons.entries()) {
     const price = game.weaponIndex === index ? '已装备' : game.unlocked[index] ? '装备' : weapon.price
-    offer(weapon.name, `${weapon.scopeZoom}× 开镜 · ${weapon.capacity} 发`, price, () => game.buy(index))
+    const card = offer(weapon.name, `放大 ${weapon.scopeZoom} 倍 · ${weapon.capacity} 发`, price, () => game.buy(index))
+    const image = document.createElement('img')
+    image.src = weaponImages[index]
+    image.alt = ''
+    card.prepend(image)
+    card.classList.toggle('equipped', index === game.weaponIndex)
   }
-  offer('修复防线', `完整度 ${game.health}% → ${Math.min(100, game.health + 25)}%`,
+  offer('修复防线', `完整度 ${game.health}% → ${Math.min(100, game.health + repairAmount)}%`,
     game.health === 100 ? '已完好' : repairCost, () => game.repair())
   for (const key of ['armor', 'obstacle'] as const) {
     const { name, prices, step } = upgrades[key]
@@ -231,7 +320,13 @@ function drawShop() {
 }
 
 function refreshPhase() {
+  const resume = shownPhase === 'paused'
   shownPhase = game.phase
+  shell.dataset.phase = game.phase
+  floats.replaceChildren()
+  combat.hidden = game.phase !== 'playing'
+  intro.getAnimations().forEach(animation => animation.cancel())
+  intro.hidden = true
   zoom = swap = 0
   setScope(false)
   fireHeld = false
@@ -260,7 +355,18 @@ function refreshPhase() {
   pauseButton.firstChild!.textContent = game.phase === 'paused' ? '继续 ' : '暂停 '
   if (playing) {
     if (overlay.contains(document.activeElement)) (document.activeElement as HTMLElement).blur()
-    showToast(`第 ${game.wave + 1} 波 · ${waveNames[game.wave]}`)
+    if (!resume) {
+      const title = `0${game.wave + 1}　/　${waveNames[game.wave]}`
+      if (reducedMotion.matches) showToast(title)
+      else {
+        intro.textContent = title
+        intro.hidden = false
+        intro.animate([
+          { opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, offset: 0.16 },
+          { opacity: 1, offset: 0.72 }, { opacity: 0 },
+        ], 1450).onfinish = () => { intro.hidden = true }
+      }
+    }
   } else if (game.phase === 'shop') {
     drawShop()
   } else if (game.phase === 'paused') {
@@ -282,19 +388,44 @@ function togglePause() {
   refreshPhase()
 }
 
+let origin = aim
 function setScope(value: boolean) {
+  origin = aim
+  hudDirty = true
   scope = value
   zoomButton.textContent = scope ? '关镜' : '开镜'
   zoomButton.setAttribute('aria-pressed', String(scope))
 }
 
+new ResizeObserver(() => {
+  const { clientWidth, clientHeight } = viewport
+  const clamp = ({ x, y }: typeof aim) => ({ x: Math.min(x, clientWidth), y: Math.min(y, clientHeight) })
+  aim = clamp(aim)
+  origin = clamp(origin)
+}).observe(viewport)
+
 function pointFrom(event: PointerEvent) {
   const bounds = canvas.getBoundingClientRect()
-  aim = { x: event.clientX - bounds.left, y: event.clientY - bounds.top }
+  const x = event.clientX - bounds.left
+  const y = event.clientY - bounds.top
+  if (!scope || event.pointerType !== 'mouse' || preferences.sensitivity === 1) {
+    aim = { x, y }
+    return
+  }
+  // Vary travel near the scope center while keeping both canvas edges reachable.
+  const adjust = (value: number, anchor: number, size: number) => {
+    const distance = value - anchor
+    const span = distance > 0 ? size - anchor : anchor
+    if (!span) return value
+    const gain = 1 + (preferences.sensitivity - 1) * (1 - Math.abs(distance) / span)
+    return anchor + distance * gain
+  }
+  aim = { x: adjust(x, origin.x, bounds.width), y: adjust(y, origin.y, bounds.height) }
 }
 
 function reload() {
   if (!game.reload()) return
+  hudDirty = true
   audio.play('reload')
   showToast('换弹中')
 }
@@ -310,6 +441,7 @@ function shoot() {
     reload()
     return
   }
+  hudDirty = true
   head = !!target?.head
   hit = 0
   shotAge = 0
@@ -321,8 +453,15 @@ function shoot() {
   if (result === 'kill' || result === 'critical') {
     const label = result === 'critical' ? '爆头击杀' : '击杀'
     const points = game.score - previousScore
-    const streak = game.streak > 1 ? ` · ${game.streak} 连杀` : ''
-    showToast(`${label} +${points} 分${streak}`)
+    const pop = document.createElement('span')
+    pop.textContent = `${label}  +${points}`
+    pop.style.left = Math.max(65, Math.min(aim.x, viewport.clientWidth - 65)) + 'px'
+    pop.style.top = Math.max(60, aim.y - 24) + 'px'
+    floats.append(pop)
+    pop.animate([
+      { transform: 'translate(-50%, 0)', opacity: 1 },
+      { transform: reducedMotion.matches ? 'translate(-50%, 0)' : 'translate(-50%, -36px)', opacity: 0 },
+    ], 850).onfinish = () => pop.remove()
   } else if (result === 'hit' && target?.head) {
     showToast('爆头命中')
   }
@@ -339,6 +478,7 @@ function shoot() {
 deployButton.addEventListener('click', start)
 deployButton.firstChild!.textContent = '开始防守 '
 deployButton.disabled = false
+syncHud()
 pauseButton.addEventListener('click', togglePause)
 muteButton.addEventListener('click', () => {
   audio.muted = !audio.muted
@@ -391,12 +531,17 @@ function cycleWeapon(direction: number) {
 }
 
 window.addEventListener('keydown', event => {
+  if (preferences.dialog.open) return
   if (event.code === 'Space' && game.phase === 'playing' && !(event.target instanceof HTMLButtonElement && event.target.matches(':focus-visible'))) {
     event.preventDefault()
     if (!event.repeat) freeze()
     return
   }
   if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return
+  if (event.code === 'KeyF' || (event.code === 'Escape' && shell.classList.contains('expanded'))) {
+    void preferences.toggleScreen()
+    return
+  }
   if (event.code === 'Escape') togglePause()
   if (game.phase !== 'playing') return
   if (event.code === 'KeyR') reload()
@@ -416,7 +561,11 @@ function frame(now: number) {
   const health = game.health
   const reloadBefore = game.reloading
   const boss = game.boss
+  const streakBefore = game.streak
+  const countBefore = game.livingEnemies
   game.update(dt)
+  if (health !== game.health || streakBefore !== game.streak || countBefore !== game.livingEnemies
+    || (reloadBefore > 0 && !game.reloading)) hudDirty = true
   if (!boss && game.boss) audio.play('alarm')
   if (game.phase === 'playing') {
     if (reloadBefore > 0 && !game.reloading) audio.play('loaded')
@@ -429,13 +578,14 @@ function frame(now: number) {
   hit = Math.max(0, hit - dt)
   toastSeconds = Math.max(0, toastSeconds - dt)
   if (toastSeconds === 0 && !toast.hidden) toast.hidden = true
-  syncHud()
+  updateHud()
   const motion = !reducedMotion.matches
   zoom = motion ? Math.max(0, Math.min(1, zoom + (scope ? dt : -dt) / 0.2)) : Number(scope)
   swap = motion ? Math.max(0, swap - dt / 0.2) : 0
-  renderer.draw(game, aim, {
+  if (game.phase !== 'ready') renderer.draw(game, aim, {
     zoom: zoom * zoom * (3 - 2 * zoom), shotAge, hit, head, time: now / 1000, swap, motion,
   })
+  trackFrame(now, game)
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)

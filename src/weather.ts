@@ -1,0 +1,133 @@
+import { Container, Graphics, GraphicsContext, Sprite, Texture } from 'pixi.js'
+import type { Game } from './game'
+
+// The same geometry and soft light texture serve the main view and the scope.
+function softLight() {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 128
+  const ctx = canvas.getContext('2d')!
+  const gradient = ctx.createRadialGradient(64, 64, 0, 64, 64, 64)
+  gradient.addColorStop(0, '#ffffff')
+  gradient.addColorStop(0.42, '#ffffff70')
+  gradient.addColorStop(1, '#ffffff00')
+  ctx.fillStyle = gradient
+  ctx.fillRect(0, 0, 128, 128)
+  return Texture.from(canvas)
+}
+
+const light = softLight()
+const skyTint = [0xffefdc, 0xffba92, 0x9ca7bb, 0x6782aa, 0x606d95]
+
+function glow(parent: Container) {
+  const sprite = new Sprite(light)
+  sprite.anchor.set(0.5)
+  parent.addChild(sprite)
+  return sprite
+}
+
+function place(sprite: Sprite, x: number, y: number, w: number, h: number, tint: number, alpha: number) {
+  sprite.position.set(x, y)
+  sprite.scale.set(w / 128, h / 128)
+  sprite.tint = tint
+  sprite.alpha = alpha
+}
+
+export class Weather {
+  particleCount = 0
+  private readonly particles = new GraphicsContext()
+  private lastFrame = ''
+  private readonly sky = new GraphicsContext()
+  private readonly lights = new GraphicsContext()
+
+  private view() {
+    const back = new Container()
+    const front = new Container()
+    back.addChild(new Graphics(this.sky))
+    const haze = Array.from({ length: 16 }, () => glow(back))
+    front.addChild(new Graphics(this.particles))
+    const beacons = [glow(front), glow(front)]
+    front.addChild(new Graphics(this.lights))
+    return { back, front, haze, beacons }
+  }
+
+  readonly normal = this.view()
+  readonly scoped = this.view()
+
+  draw(game: Game, w: number, h: number, motion: boolean, scoped: boolean, lowQuality: boolean) {
+    const wave = game.wave
+    const time = motion ? game.elapsed : 0
+    // No geometry rebuild while paused, frozen or showing a static menu.
+    const frame = `${wave}/${time}/${w}/${h}/${motion}/${scoped}/${lowQuality}`
+    if (frame === this.lastFrame) return skyTint[wave]
+    this.lastFrame = frame
+    const sky = this.sky.clear()
+    const air = this.particles.clear()
+    const lamps = this.lights.clear()
+    const rain = wave >= 3
+    const storm = wave === 4
+    const flash = storm ? Math.max(0, 1 - Math.abs(time % 9 - 4) / 0.34) : 0
+    if (wave >= 2) sky.rect(0, 0, w, h).fill({ color: 0x122645, alpha: rain ? 0.23 : 0.12 })
+    if (flash) {
+      sky.rect(0, 0, w, h).fill({ color: 0xc4ddff, alpha: flash * 0.24 })
+      const x = w * (Math.floor(time / 9) % 2 ? 0.38 : 0.63)
+      sky.moveTo(x, 0).lineTo(x - 0.04 * h, 0.08 * h).lineTo(x - 0.02 * h, 0.07 * h)
+        .lineTo(x - 0.09 * h, 0.18 * h).moveTo(x - 0.04 * h, 0.08 * h).lineTo(x - 0.08 * h, 0.11 * h)
+        .stroke({ color: 0xeaf5ff, alpha: flash * 0.82, width: 1.4 })
+    }
+
+    for (const view of scoped ? [this.normal, this.scoped] : [this.normal]) {
+      const sunset = wave < 2
+      place(view.haze[0], w * 0.58, h * 0.14, w * 0.78, h * 0.56,
+        sunset ? 0xff993e : 0x7c9fc7, sunset ? 0.16 + wave * 0.18 : 0.11)
+      // A band of ground mist outlines distant silhouettes without veiling enemies.
+      place(view.haze[1], w * 0.5, h * 0.54, w * 0.84, h * 0.26, 0xd6e3db, rain ? 0.41 : 0.15)
+      for (let i = 2; i < view.haze.length; i++) {
+        const p = (i * 0.618 + time * 0.041) % 1
+        const smoke = i < 9
+        const x = smoke ? 0.74 - p * 0.16 : (i * 0.73 + time * 0.016) % 1.4 - 0.2
+        const y = smoke ? 0.38 - p * 0.3 : 0.46 + Math.sin(i * 4 + time * 0.3) * 0.065
+        const size = smoke ? h * (0.1 + p * 0.26) : w * 0.54
+        place(view.haze[i], w * x, h * y, size, smoke ? size : h * 0.18,
+          smoke ? 0x24272a : 0xd1e2da, smoke ? Math.sin(p * Math.PI) * 0.31 : wave === 2 ? 0.32 : 0.07)
+      }
+      for (const [i, lamp] of view.beacons.entries()) {
+        const x = i ? w - 15 : 15
+        const intensity = storm ? 0.53 + 0.32 * Math.sin(time * 3.8) : 0.33
+        place(lamp, x, h * 0.88, 130, 105, storm ? 0xff3311 : 0xffb44c, rain ? intensity : 0)
+        if (rain && view === this.normal) {
+          lamps.roundRect(x - 6, h * 0.89 - 15, 12, 15, 3).fill('#21252a')
+            .roundRect(x - 4, h * 0.89 - 13, 8, 9, 2).fill(storm ? '#ff4b29' : '#ffca76')
+        }
+      }
+    }
+
+    const count = Math.floor(Math.min(w, 1280) * (lowQuality ? 0.4 : 1) / (storm ? 5 : rain ? 9 : 27))
+    this.particleCount = count
+    for (let i = 0; i < count; i++) {
+      const speed = 0.6 + (i * 0.327 % 1)
+      const v = (i * 0.75488 + time * speed * (rain ? 1.32 : 0.037)) % 1
+      const x = ((i * 0.61803 + 1 + (rain ? -0.13 * v : time * 0.023)) % 1) * w
+      const y = (rain ? v : 0.82 - v * 0.58) * h
+      if (rain) air.moveTo(x, y).lineTo(x - 3 * speed, y + 11 * speed)
+      else air.circle(x, y, speed)
+    }
+    if (rain) air.stroke({ color: 0xc5ddf3, alpha: storm ? 0.28 : 0.21, width: 0.85 })
+    else air.fill({ color: 0xffdea2, alpha: 0.32 })
+
+    for (const hit of game.impacts) {
+      if (!motion) break
+      this.particleCount += 12
+      const t = game.elapsed - hit.time
+      const x = w * 0.51 + hit.lane * Math.min(w * 0.36, h * 0.68)
+      for (let i = 0; i < 12; i++) {
+        const dx = Math.cos(i * 2.4) * (75 + i * 13)
+        const px = x + dx * t
+        const py = h * 0.89 - (110 + i * 18) * t + 560 * t * t
+        const a = i + t * 15
+        air.moveTo(px, py).lineTo(px + 7 * Math.cos(a), py + 7 * Math.sin(a))
+          .stroke({ color: game.levels.armor ? 0xffcc76 : 0xcda06c, width: 2 + i % 3, alpha: 1 - t / 0.56 })
+      }
+    }
+    return skyTint[wave]
+  }
+}

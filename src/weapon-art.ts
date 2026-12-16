@@ -9,13 +9,15 @@ const designs = [
   { url: marksman, x: 0.03, y: 0.08 },
 ]
 
-export function loadWeapons() {
-  return Promise.all(designs.map(async ({ url, x, y }) => {
-    const art = new Sprite(await Assets.load<Texture>(url))
+export const weaponImages = designs.map(design => design.url)
+
+export function createWeapons() {
+  return designs.map(({ url, x, y }) => {
+    const art = new Sprite(Assets.get<Texture>(url))
     art.anchor.set(0.5, 1)
     art.scale.set(365 / art.texture.width)
     return { art, muzzle: { x: (x - 0.5) * art.width, y: (y - 1) * art.height } }
-  }))
+  })
 }
 
 function surface(light: string, mid: string, dark: string) {

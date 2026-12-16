@@ -8,29 +8,44 @@
     <title>第七哨站 · OUTPOST 07</title>
   </head>
   <body>
-    <main class="shell">
+    <main class="shell" id="shell" data-phase="ready">
       <header class="topbar">
-        <a class="brand" href="./" aria-label="第七哨站首页"><span class="brand-mark" aria-hidden="true">✥</span><span>OUTPOST<span class="brand-number"> / 07</span></span></a>
-        <div class="top-actions">
+        <div class="brand" aria-label="第七哨站"><span class="brand-mark" aria-hidden="true">✥</span><span>OUTPOST<span class="brand-number"> / 07</span></span></div>
+        <div class="top-actions" id="actions" inert>
+          <button class="small-button" id="fullscreen" type="button" title="切换全屏 (F)" aria-pressed="false">全屏</button>
+          <button class="small-button" id="settings" type="button" aria-haspopup="dialog">设置</button>
           <button class="small-button" id="mute" type="button" aria-pressed="false">声音 开</button>
           <button class="small-button" id="pause" type="button" disabled>暂停 <kbd>ESC</kbd></button>
         </div>
       </header>
       <div class="location"><span id="sector"><i></i> 北区 · 废弃采石场</span><span id="objective" hidden></span><span id="phase">等待部署</span></div>
       <section class="viewport" id="viewport" aria-label="游戏画面">
+        <pre id="diagnostics" hidden aria-label="性能监控"></pre>
         <canvas id="field" aria-label="僵尸防线"></canvas>
         <div class="edge edge-tl"></div><div class="edge edge-tr"></div><div class="edge edge-bl"></div><div class="edge edge-br"></div>
         <button id="freeze" class="small-button" type="button" title="每波一次，暂停敌人行动 3 秒" hidden>时停 3 秒</button>
         <div id="boss" hidden><span id="boss-name"></span><progress id="boss-health" aria-label="矿场监工生命值"></progress></div>
+        <div id="combat" hidden>
+          <div id="points">得分 <b id="score">0</b></div>
+          <div id="combo" hidden><strong id="streak"></strong> 连杀<progress id="chain" max="1" aria-label="连杀剩余时间"></progress></div>
+          <div id="floats"></div>
+          <div id="intro" hidden></div>
+        </div>
         <p id="warning" hidden></p>
         <p class="toast" id="toast" hidden></p>
         <div class="layer" id="overlay">
           <section class="panel" id="panel" aria-labelledby="panel-title">
-            <p class="eyebrow"><span></span> QUARRY SECTOR</p>
+            <p class="eyebrow"><span></span> 北区采石场　/　OUTPOST 07</p>
             <h1 id="panel-title">第七哨站</h1>
-            <p class="panel-copy">守住五波尸潮，击退矿场监工。每波可时停一次，敌人蓄满进度条就会攻击围栏。</p>
+            <p class="panel-copy">守住五波尸潮，在雷暴中迎战矿场监工。</p>
+            <div class="personal">最高分 <b id="home-best">0</b></div>
             <details id="career"><summary id="career-title">防守档案</summary><div id="collection"></div></details>
-            <button type="button" class="primary" id="deploy" disabled>正在加载 <span aria-hidden="true">↗</span></button>
+            <div id="loading" role="status">
+              <span id="loading-label">正在加载 0%</span>
+              <progress id="loading-bar" aria-label="加载进度" max="100" value="0"></progress>
+            </div>
+            <button id="retry" type="button" class="primary" hidden>重新加载 ↻</button>
+            <button type="button" class="primary" id="deploy" hidden disabled>正在加载 <span aria-hidden="true">↗</span></button>
           </section>
         </div>
         <div class="touch" id="touch" hidden>
@@ -50,6 +65,21 @@
         <span class="touch-hint">轻触目标射击 · 解锁其他武器后可点按切枪</span>
         <span class="footer-tag">OUTPOST DEFENSE</span>
       </footer>
+      <dialog id="preferences" aria-labelledby="settings-title">
+        <form method="dialog">
+          <p class="eyebrow"><span></span> OUTPOST / 07</p>
+          <h2 id="settings-title">游戏设置</h2>
+          <label>主音量 <output id="volume-value" for="volume"></output>
+            <input id="volume" type="range" min="0" max="100" step="5" value="100" /></label>
+          <label>开镜灵敏度 <output id="sensitivity-value" for="sensitivity"></output>
+            <input id="sensitivity" type="range" min="50" max="150" step="5" value="100" /></label>
+          <p>仅影响开镜后的鼠标移动。触屏始终按点击位置瞄准。</p>
+          <label>画质 <select id="quality"><option value="high">高清</option><option value="low">流畅</option></select></label>
+          <label>准星 <select id="crosshair"><option value="cross">动态十字</option><option value="ring">圆环</option><option value="dot">光点</option></select></label>
+          <label>性能监控 · F3 <input type="checkbox" id="show-diagnostics" /></label>
+          <div class="actions"><button type="button" class="small-button" id="reset-settings">恢复默认</button><button class="primary">完成</button></div>
+        </form>
+      </dialog>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
