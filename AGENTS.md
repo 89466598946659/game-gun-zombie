@@ -9,7 +9,8 @@
 | `src/game.ts` | 波次、敌人、武器、计分、补给和游戏阶段 |
 | `src/render.ts` | PixiJS 场景、透视投影、瞄准镜和命中测试 |
 | `src/main.ts` | 帧循环、鼠标和触屏输入、HUD、面板和本地存档 |
-| `src/audio.ts` | Web Audio 音效 |
+| `src/audio.ts` | Web Audio 音效、音量分组和合成备用音 |
+| `src/samples.ts` | 录音素材的加载、解码和随机轮换 |
 | `index.html`、`src/style.css` | 页面结构和响应式布局 |
 | `assets/` | 实际参与构建的游戏素材 |
 

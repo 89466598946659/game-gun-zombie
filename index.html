@@ -14,7 +14,8 @@
         <div class="top-actions" id="actions" inert>
           <button class="small-button" id="fullscreen" type="button" title="切换全屏 (F)" aria-pressed="false">全屏</button>
           <button class="small-button" id="settings" type="button" aria-haspopup="dialog">设置</button>
-          <button class="small-button" id="mute" type="button" aria-pressed="false">声音 开</button>
+          <button class="small-button" id="music" type="button" aria-pressed="false" disabled>音乐 开</button>
+          <button class="small-button" id="mute" type="button" aria-pressed="true">声音 关</button>
           <button class="small-button" id="pause" type="button" disabled>暂停 <kbd>ESC</kbd></button>
         </div>
       </header>
@@ -71,6 +72,12 @@
           <h2 id="settings-title">游戏设置</h2>
           <label>主音量 <output id="volume-value" for="volume"></output>
             <input id="volume" type="range" min="0" max="100" step="5" value="100" /></label>
+          <label>背景音乐 <output id="music-volume-value" for="music-volume"></output>
+            <input id="music-volume" type="range" min="0" max="100" step="5" value="100" /></label>
+          <label>环境音效 <output id="ambience-volume-value" for="ambience-volume"></output>
+            <input id="ambience-volume" type="range" min="0" max="100" step="5" value="100" /></label>
+          <label>战斗音效 <output id="combat-volume-value" for="combat-volume"></output>
+            <input id="combat-volume" type="range" min="0" max="100" step="5" value="100" /></label>
           <label>开镜灵敏度 <output id="sensitivity-value" for="sensitivity"></output>
             <input id="sensitivity" type="range" min="50" max="150" step="5" value="100" /></label>
           <p>仅影响开镜后的鼠标移动。触屏始终按点击位置瞄准。</p>

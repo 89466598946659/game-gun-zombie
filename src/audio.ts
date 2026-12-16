@@ -1,14 +1,46 @@
+import { weapons } from './config/weapons'
 import type { Game } from './game'
+import { loopPadding, Samples } from './samples'
 
 const shotProfiles = [
-  { crack: 2400, level: 0.48, weight: 118, tail: 0.21 },
-  { crack: 3150, level: 0.42, weight: 145, tail: 0.16 },
-  { crack: 1750, level: 0.62, weight: 82, tail: 0.29 },
+  { sample: 'shot-carbine', gain: 0.36, crack: 2400, level: 0.48, weight: 118, tail: 0.21 },
+  { sample: 'shot-burst', gain: 0.7, crack: 3150, level: 0.42, weight: 145, tail: 0.16 },
+  { sample: 'shot-marksman', gain: 0.42, crack: 1750, level: 0.62, weight: 82, tail: 0.29 },
 ]
+const groans = {
+  walker: { sample: 'groan-walker', rate: 0.92 },
+  runner: { sample: 'groan-runner', rate: 1.04 },
+  heavy: { sample: 'groan-heavy', rate: 0.76 },
+  boss: { sample: 'groan-heavy', rate: 0.6 },
+}
+const stepRates = { walker: 0.95, runner: 1.12, heavy: 0.75, boss: 0.65 }
 
-type Cue = 'alarm' | 'freeze' | 'hit' | 'headshot' | 'reload' | 'empty' | 'loaded' | 'start' | 'breach'
+type Cue = 'click' | 'alarm' | 'freeze' | 'hit' | 'headshot' | 'reload' | 'empty' | 'loaded' | 'start' | 'breach'
+
+export type Channel = 'music' | 'ambience' | 'combat'
+// Interface sounds skip the scene output, so buttons stay audible on paused and shop screens.
+type Bus = Channel | 'ui'
+export type Scene = 'cover' | 'battle' | 'silent'
 
 export class GameAudio {
+  private samples = new Samples()
+  private levels: Record<Channel, number> = { music: 1, ambience: 1, combat: 1 }
+  private buses?: Record<Bus, GainNode>
+  private reloadSounds: AudioBufferSourceNode[] = []
+
+  constructor() {
+    // Synthesized sounds cover everything until, or unless, the recordings are ready.
+    void this.samples.load()
+      .then(() => this.syncOutput())
+      .catch(error => console.warn('无法加载音效素材，使用合成音', error))
+  }
+
+  setChannel(channel: Channel, value: number) {
+    this.levels[channel] = value
+    const bus = this.buses?.[channel]
+    bus?.gain.setTargetAtTime(value, bus.context.currentTime, 0.015)
+  }
+
   private silent = false
   private level = 1
   private master?: GainNode
@@ -17,26 +49,59 @@ export class GameAudio {
     this.level = value
     if (this.master) this.master.gain.setTargetAtTime(value, this.master.context.currentTime, 0.015)
   }
-  private playing = false
+  private currentScene: Scene = 'silent'
   private nextStep = 0
   private nextGroan = 1
   private nextBeat = 0
   private wind?: AudioBufferSourceNode
   private rain?: AudioBufferSourceNode
   private rainGain?: GainNode
+  private music?: AudioBufferSourceNode
+  private musicGain?: GainNode
+  private musicStart = 0
+  private musicOffset = 0
   private nextNote = 0
   private note = 0
   private lastTime = 0
 
+  // Called whenever `audible` may have changed, including when the browser lifts its autoplay block.
+  onchange?: () => void
+
+  get audible() { return !this.silent && this.context?.state === 'running' }
   get muted() { return this.silent }
   set muted(value: boolean) {
     this.silent = value
     this.syncOutput()
+    this.onchange?.()
   }
 
-  set active(value: boolean) {
-    this.playing = value
+  set scene(value: Scene) {
+    this.currentScene = value
     this.syncOutput()
+  }
+
+  // Browsers block sound until the player interacts, so keep retrying on input.
+  // The sound toggle is skipped: unlocking before its click would make that click mute the music.
+  unlock(toggle: HTMLElement) {
+    const resume = () => {
+      if (!document.hidden) this.audioContext()
+    }
+    for (const type of ['pointerdown', 'pointerup', 'keydown']) {
+      window.addEventListener(type, event => {
+        if (!(event.target instanceof Node && toggle.contains(event.target))) resume()
+      }, true)
+    }
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) void this.context?.suspend().catch(() => {})
+      else resume()
+    })
+    resume()
+  }
+
+  restartMusic() {
+    this.music?.stop()
+    this.music = undefined
+    this.musicOffset = 0
   }
 
   private syncOutput() {
@@ -47,55 +112,94 @@ export class GameAudio {
     this.rain?.stop()
     this.rain = undefined
     this.rainGain = undefined
-    if (this.silent || !this.playing) return
+    if (this.music) {
+      const length = this.music.loopEnd - this.music.loopStart
+      this.musicOffset = (this.musicOffset + this.context.currentTime - this.musicStart) % length
+      this.music.stop()
+      this.music = undefined
+    }
+    if (this.silent || this.currentScene === 'silent') return
     const context = this.context
     this.output.connect(this.master!)
-    const wind = context.createBufferSource()
-    wind.buffer = this.noise!
-    wind.loop = true
-    const filter = context.createBiquadFilter()
-    filter.type = 'lowpass'
-    filter.frequency.value = 430
-    const gain = context.createGain()
-    gain.gain.value = 0.055
-    wind.connect(filter).connect(gain).connect(this.output)
-    wind.start()
-    this.wind = wind
+    this.startMusic(context)
+    if (this.currentScene === 'cover') return
+    const windSample = this.samples.pick('wind-loop')
+    this.wind = windSample
+      ? this.loop(context, windSample.buffer, 0.2)
+      : this.loop(context, this.noise!, 0.055, 'lowpass', 430)
 
-    const rain = context.createBufferSource()
-    rain.buffer = this.noise!
-    rain.loop = true
-    rain.playbackRate.value = 0.73
-    const band = context.createBiquadFilter()
-    band.type = 'bandpass'
-    band.frequency.value = 2200
     this.rainGain = context.createGain()
     this.rainGain.gain.value = 0
-    rain.connect(band).connect(this.rainGain).connect(this.output)
-    rain.start()
-    this.rain = rain
+    this.rainGain.connect(this.buses!.ambience)
+    const rainSample = this.samples.pick('rain-loop')
+    // The wave levels below are tuned for raw noise. The recording is much quieter, so lift it to match.
+    this.rain = rainSample
+      ? this.loop(context, rainSample.buffer, 8, undefined, 0, this.rainGain)
+      : this.loop(context, this.noise!, 1, 'bandpass', 2200, this.rainGain)
+    if (!rainSample) this.rain.playbackRate.value = 0.73
+  }
+
+  private startMusic(context: AudioContext) {
+    const musicSample = this.samples.pick('music-loop')
+    if (!musicSample) return
+    this.musicGain = context.createGain()
+    this.musicGain.gain.value = 0
+    this.musicGain.connect(this.buses!.music)
+    this.musicGain.gain.setTargetAtTime(this.currentScene === 'cover' ? 0.5 : 0.22, context.currentTime, 0.4)
+    this.musicStart = context.currentTime
+    // Continue where the last pause left off instead of replaying the opening bar.
+    this.music = this.loop(context, musicSample.buffer, 1, undefined, 0, this.musicGain, this.musicOffset)
+  }
+
+  private loop(
+    context: AudioContext, buffer: AudioBuffer, level: number,
+    filterType?: BiquadFilterType, frequency = 0, destination: AudioNode = this.buses!.ambience, offset = 0,
+  ) {
+    const source = context.createBufferSource()
+    source.buffer = buffer
+    source.loop = true
+    const gain = context.createGain()
+    gain.gain.value = level
+    gain.connect(destination)
+    if (filterType) {
+      const filter = context.createBiquadFilter()
+      filter.type = filterType
+      filter.frequency.value = frequency
+      source.connect(filter).connect(gain)
+      source.start()
+    } else {
+      source.loopStart = loopPadding
+      source.loopEnd = buffer.duration - loopPadding
+      source.connect(gain)
+      source.start(0, loopPadding + offset)
+    }
+    return source
   }
 
   update(game: Game, dt: number) {
     const context = this.context
     if (!context || this.muted) return
     const now = context.currentTime
-    if (this.wind) this.wind.playbackRate.value = 0.9 + 0.22 * Math.sin(now * 0.6)
+    if (this.wind) this.wind.playbackRate.value = 0.95 + 0.1 * Math.sin(now * 0.6)
     const rain = game.wave === 4 ? 0.052 : game.wave === 3 ? 0.032 : 0
     if (this.rainGain) this.rainGain.gain.value = rain
     if (game.elapsed < this.lastTime) this.note = this.nextNote = 0
     if (game.wave === 4 && game.elapsed % 9 >= 4.38 && this.lastTime % 9 < 4.38) {
-      this.noiseBurst(context, now, 0.94, 'lowpass', 315, 60, 0.4)
-      this.tone(context, now, 73, 32, 1.45, 0.11, 'sine')
+      if (!this.sample(context, 'thunder', 0.6, 0.9 + Math.random() * 0.2, 'ambience')) {
+        this.noiseBurst(context, now, 0.94, 'lowpass', 315, 60, 0.4, 'ambience')
+        this.tone(context, now, 73, 32, 1.45, 0.11, 'sine', 'ambience')
+      }
     }
     this.lastTime = game.elapsed
+    const urgent = game.attackers > 0 || game.rushUntil > game.elapsed || !!game.boss
     this.nextNote -= dt
-    if (this.nextNote <= 0) {
-      const urgent = game.attackers > 0 || game.rushUntil > game.elapsed || !!game.boss
+    if (this.music) {
+      this.musicGain!.gain.setTargetAtTime(urgent ? 0.3 : 0.22, now, 0.6)
+    } else if (this.nextNote <= 0) {
       this.nextNote = urgent ? 0.38 : 0.77 - game.wave * 0.06
       const pitch = [73.42, 110, 146.83, 110, 69.3, 110, 130.81, 98][this.note % 8]
-      this.tone(context, now, pitch, pitch * 0.99, 1.15, urgent ? 0.048 : 0.029, 'sine')
-      if (this.note % 4 === 0) this.tone(context, now, pitch * 2, pitch * 2.01, 2.4, 0.019, 'triangle')
+      this.tone(context, now, pitch, pitch * 0.99, 1.15, urgent ? 0.048 : 0.029, 'sine', 'music')
+      if (this.note % 4 === 0) this.tone(context, now, pitch * 2, pitch * 2.01, 2.4, 0.019, 'triangle', 'music')
       this.note++
     }
     this.nextBeat -= dt
@@ -106,6 +210,8 @@ export class GameAudio {
       this.tone(context, now, 85, 45, 0.17, 0.13, 'sine')
       this.tone(context, now + 0.18, 72, 39, 0.16, 0.09, 'sine')
     }
+    // Switching weapons cancels the reload, so its remaining clicks must not play.
+    if (!game.reloading) this.stopReload()
     if (game.frozen > 0) return
     let nearest
     for (const enemy of game.enemies) {
@@ -115,11 +221,17 @@ export class GameAudio {
     const proximity = nearest.progress
     if (this.nextStep <= 0 && proximity > 0.42) {
       this.nextStep = nearest.kind === 'runner' ? 0.31 : nearest.kind === 'heavy' ? 0.74 : 0.53
-      this.noiseBurst(context, now, 0.15, 'lowpass', 810, 105, proximity * 0.16)
-      this.noiseBurst(context, now + 0.03, 0.18, 'bandpass', 2350, 680, proximity * 0.054)
+      const rate = stepRates[nearest.kind] * (0.94 + Math.random() * 0.12)
+      if (!this.sample(context, 'step', proximity * 0.45, rate)) {
+        this.noiseBurst(context, now, 0.15, 'lowpass', 810, 105, proximity * 0.16)
+        this.noiseBurst(context, now + 0.03, 0.18, 'bandpass', 2350, 680, proximity * 0.054)
+      }
     }
     if (this.nextGroan <= 0) {
-      this.nextGroan = 2.4 + 3 * Math.random()
+      this.nextGroan = 1.8 + 2.4 * Math.random()
+      const voice = groans[nearest.kind]
+      const rate = voice.rate * (0.94 + Math.random() * 0.12)
+      if (this.sample(context, voice.sample, 0.2 + 0.45 * proximity, rate)) return
       const pitch = nearest.kind === 'heavy' ? 68 : 95 + Math.random() * 32
       const level = 0.018 + 0.05 * proximity
       this.tone(context, now, pitch, pitch * 0.68, 0.85, level, 'triangle')
@@ -135,6 +247,7 @@ export class GameAudio {
     if (this.muted || !window.AudioContext) return
     if (!this.context) {
       this.context = new AudioContext()
+      this.context.addEventListener('statechange', () => this.onchange?.())
       this.master = this.context.createGain()
       this.master.gain.value = this.level
       this.master.connect(this.context.destination)
@@ -143,6 +256,18 @@ export class GameAudio {
       this.output.ratio.value = 5
       this.output.attack.value = 0.003
       this.output.release.value = 0.14
+      const bus = (level: number, destination: AudioNode) => {
+        const gain = this.context!.createGain()
+        gain.gain.value = level
+        gain.connect(destination)
+        return gain
+      }
+      this.buses = {
+        music: bus(this.levels.music, this.output),
+        ambience: bus(this.levels.ambience, this.output),
+        combat: bus(this.levels.combat, this.output),
+        ui: bus(1, this.master),
+      }
       this.noise = this.context.createBuffer(1, Math.ceil(this.context.sampleRate * 4), this.context.sampleRate)
       const samples = this.noise.getChannelData(0)
       for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1
@@ -157,6 +282,7 @@ export class GameAudio {
     if (!context) return
     const profile = shotProfiles[weaponIndex]
     const now = context.currentTime
+    if (this.sample(context, profile.sample, profile.gain, 0.97 + Math.random() * 0.06)) return
     const variation = 0.91 + Math.random() * 0.18
 
     const ring = 2600 + Math.random() * 840
@@ -171,7 +297,7 @@ export class GameAudio {
     this.noiseBurst(context, now + 0.035, 0.024, 'bandpass', 2100, 950, 0.12)
   }
 
-  play(cue: Cue) {
+  play(cue: Cue, weaponIndex = 0) {
     const context = this.audioContext()
     if (!context) return
     const now = context.currentTime
@@ -185,6 +311,8 @@ export class GameAudio {
       return
     }
     if (cue === 'loaded') {
+      this.stopReload()
+      if (this.sample(context, weaponIndex === 2 ? 'reload-bolt' : 'reload-charge', 0.28)) return
       this.noiseBurst(context, now, 0.085, 'bandpass', 1750, 420, 0.19)
       this.tone(context, now, 260, 85, 0.064, 0.07, 'triangle')
       return
@@ -193,6 +321,15 @@ export class GameAudio {
       this.noiseBurst(context, now, 0.38, 'lowpass', 280, 80, 0.29)
       this.tone(context, now, 67, 31, 0.23, 0.16, 'sine')
       return
+    }
+    if (cue === 'reload') {
+      this.stopReload()
+      const set = weaponIndex === 1 ? 'reload-burst' : 'reload'
+      const out = this.sample(context, `${set}-out`, 0.32)
+      const into = this.sample(context, `${set}-in`, 0.26, 1, 'combat', weapons[weaponIndex].reload * 0.55)
+      this.reloadSounds = [out, into].filter(source => !!source)
+      if (out && into) return
+      this.stopReload()
     }
     if (cue === 'reload' || cue === 'empty') {
       this.noiseBurst(context, now, 0.055, 'bandpass', 2300, 620, 0.19)
@@ -205,16 +342,43 @@ export class GameAudio {
     }
     if (cue === 'hit' || cue === 'headshot') {
       const head = cue === 'headshot'
-      this.noiseBurst(context, now + 0.017, 0.06, 'bandpass', head ? 2500 : 680, 360, head ? 0.17 : 0.12)
-      if (head) this.tone(context, now + 0.019, 975, 530, 0.09, 0.055, 'triangle')
+      this.noiseBurst(context, now + 0.017, 0.06, 'bandpass', head ? 2500 : 680, 360, head ? 0.34 : 0.28)
+      if (head) this.tone(context, now + 0.019, 975, 530, 0.09, 0.11, 'triangle')
       return
     }
-    this.tone(context, now, 320, 520, 0.18, 0.05, 'triangle')
+    if (cue === 'click') {
+      if (this.sample(context, 'click', 0.6, 1, 'ui')) return
+      this.tone(context, now, 420, 300, 0.05, 0.08, 'triangle', 'ui')
+      return
+    }
+    if (this.sample(context, 'start', 0.85, 1, 'ui')) return
+    this.tone(context, now, 320, 520, 0.18, 0.16, 'triangle', 'ui')
+  }
+
+  private stopReload() {
+    for (const source of this.reloadSounds) source.stop()
+    this.reloadSounds = []
+  }
+
+  // Plays a recording and returns its source, or undefined when the caller should synthesize instead.
+  private sample(
+    context: AudioContext, name: string, level: number, rate = 1, channel: Bus = 'combat', delay = 0,
+  ) {
+    const picked = this.samples.pick(name)
+    if (!picked) return
+    const source = context.createBufferSource()
+    source.buffer = picked.buffer
+    source.playbackRate.value = rate
+    const gain = context.createGain()
+    gain.gain.value = level
+    source.connect(gain).connect(this.buses![channel])
+    source.start(context.currentTime + delay, picked.start)
+    return source
   }
 
   private noiseBurst(
     context: AudioContext, start: number, duration: number, filterType: BiquadFilterType,
-    from: number, to: number, level: number,
+    from: number, to: number, level: number, channel: Bus = 'combat',
   ) {
     const source = context.createBufferSource()
     source.buffer = this.noise!
@@ -223,30 +387,30 @@ export class GameAudio {
     filter.Q.value = filterType === 'bandpass' ? 1.5 : 0.55
     filter.frequency.setValueAtTime(from, start)
     filter.frequency.exponentialRampToValueAtTime(to, start + duration)
-    source.connect(filter).connect(this.envelope(context, start, duration, level))
+    source.connect(filter).connect(this.envelope(context, start, duration, level, channel))
     source.start(start, Math.random() * 3)
     source.stop(start + duration)
   }
 
   private tone(
     context: AudioContext, start: number, from: number, to: number,
-    duration: number, level: number, type: OscillatorType,
+    duration: number, level: number, type: OscillatorType, channel: Bus = 'combat',
   ) {
     const oscillator = context.createOscillator()
     oscillator.type = type
     oscillator.frequency.setValueAtTime(from, start)
     oscillator.frequency.exponentialRampToValueAtTime(to, start + duration)
-    oscillator.connect(this.envelope(context, start, duration, level))
+    oscillator.connect(this.envelope(context, start, duration, level, channel))
     oscillator.start(start)
     oscillator.stop(start + duration)
   }
 
-  private envelope(context: AudioContext, start: number, duration: number, level: number) {
+  private envelope(context: AudioContext, start: number, duration: number, level: number, channel: Bus) {
     const gain = context.createGain()
     gain.gain.setValueAtTime(0.0001, start)
     gain.gain.exponentialRampToValueAtTime(level, start + 0.002)
     gain.gain.exponentialRampToValueAtTime(0.0001, start + duration)
-    gain.connect(this.output!)
+    gain.connect(this.buses![channel])
     return gain
   }
 }

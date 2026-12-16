@@ -51,6 +51,7 @@ function mountGame(renderer: Renderer) {
   const panel = element('panel')
   const pauseButton = element<HTMLButtonElement>('pause')
   const muteButton = element<HTMLButtonElement>('mute')
+  const musicButton = element<HTMLButtonElement>('music')
   const touch = element('touch')
   const cycle = element('touch-cycle')
   const warning = element('warning')
@@ -89,6 +90,8 @@ function mountGame(renderer: Renderer) {
   const intro = element('intro')
   const recordKey = 'outpost-07.high-score'
 
+  // Panels replace the cover in place, so keep its nodes for the way back.
+  const cover = [...panel.childNodes]
   let game = new Game()
   let shownPhase: Phase = game.phase
   let aim = renderer.center()
@@ -219,8 +222,31 @@ function mountGame(renderer: Renderer) {
     game = new Game()
     aim = renderer.center()
     game.startWave()
+    audio.restartMusic()
     audio.play('start')
     refreshPhase()
+  }
+
+  function goHome() {
+    game = new Game()
+    aim = renderer.center()
+    panel.replaceChildren(...cover)
+    element('home-best').textContent = String(best)
+    drawCollection(element('career-title'), element('collection'))
+    audio.restartMusic()
+    refreshPhase()
+    deployButton.focus({ preventScroll: true })
+  }
+
+  // Leaving an unfinished run takes a second click, because the run cannot be resumed.
+  function homeButton(finished = false) {
+    let confirmed = finished
+    const button = makeButton('返回首页', () => {
+      if (confirmed) return goHome()
+      confirmed = true
+      button.textContent = '确认返回？本局进度不保留'
+    }, 'small-button home')
+    return button
   }
 
   function makeButton(label: string, action: () => void, className: string) {
@@ -314,6 +340,7 @@ function mountGame(renderer: Renderer) {
     award.classList.toggle('earned', earned)
     award.textContent = `${earned ? '◆ 获得' : '◇ 未获得'}「${medals[game.wave].name}」 · 下波目标　${medals[game.wave + 1].goal}`
     next.before(award, preview, options)
+    next.after(homeButton())
     next.focus({ preventScroll: true })
   }
 
@@ -332,7 +359,7 @@ function mountGame(renderer: Renderer) {
     hit = 0
     toast.hidden = true
     const playing = game.phase === 'playing'
-    audio.active = playing
+    audio.scene = playing ? 'battle' : game.phase === 'ready' ? 'cover' : 'silent'
     const finished = game.phase === 'lost' || game.phase === 'won'
     objective.hidden = !playing && game.phase !== 'paused'
     sector.hidden = !objective.hidden
@@ -368,12 +395,15 @@ function mountGame(renderer: Renderer) {
     } else if (game.phase === 'shop') {
       drawShop()
     } else if (game.phase === 'paused') {
-      drawPanel('暂停', '准备好后继续防守。', '继续防守', togglePause).focus()
+      const resumeButton = drawPanel('暂停', '准备好后继续防守。', '继续防守', togglePause)
+      resumeButton.after(homeButton())
+      resumeButton.focus()
     } else if (finished) {
       const scoreLabel = game.score > previousBest ? '刷新最高分' : `历史最高 ${best}`
       const restart = drawPanel(game.phase === 'won' ? '防线守住了' : '防线失守',
         `本局得分 ${game.score}　/　${scoreLabel}`, '再挑战一次', start)
       restart.before(reportCard(game))
+      restart.after(homeButton(true))
       restart.focus({ preventScroll: true })
     }
     syncHud()
@@ -381,8 +411,10 @@ function mountGame(renderer: Renderer) {
 
   function togglePause() {
     if (game.phase === 'playing') game.phase = 'paused'
-    else if (game.phase === 'paused') game.phase = 'playing'
-    else return
+    else if (game.phase === 'paused') {
+      game.phase = 'playing'
+      audio.play('start')
+    } else return
     refreshPhase()
   }
 
@@ -424,7 +456,7 @@ function mountGame(renderer: Renderer) {
   function reload() {
     if (!game.reload()) return
     hudDirty = true
-    audio.play('reload')
+    audio.play('reload', game.weaponIndex)
     showToast('换弹中')
   }
 
@@ -479,11 +511,23 @@ function mountGame(renderer: Renderer) {
   syncHud()
   pauseButton.addEventListener('click', togglePause)
   muteButton.addEventListener('click', () => {
-    audio.muted = !audio.muted
-    muteButton.textContent = audio.muted ? '声音 关' : '声音 开'
-    muteButton.setAttribute('aria-pressed', String(audio.muted))
-    if (!audio.muted) audio.play('start')
+    audio.muted = audio.audible
+    if (!audio.muted) audio.play('click')
   })
+  // Show what the player actually hears, so a blocked autoplay reads as off and one click turns it on.
+  audio.onchange = () => {
+    setText(muteButton, audio.audible ? '声音 开' : '声音 关')
+    muteButton.setAttribute('aria-pressed', String(!audio.audible))
+    musicButton.disabled = !audio.audible
+  }
+  // These buttons already have a sound of their own.
+  const voiced = '#panel .primary, #mute, #freeze, #touch-reload'
+  document.addEventListener('click', event => {
+    const button = event.target instanceof Element && event.target.closest('button, summary')
+    if (!button || button.matches(voiced) || (button === pauseButton && game.phase === 'paused')) return
+    audio.play('click')
+  }, true)
+  preferences.dialog.addEventListener('change', () => audio.play('click'))
   zoomButton.addEventListener('click', () => setScope(!scope))
   reloadButton.addEventListener('click', reload)
   canvas.addEventListener('contextmenu', event => event.preventDefault())
@@ -566,7 +610,7 @@ function mountGame(renderer: Renderer) {
       || (reloadBefore > 0 && !game.reloading)) hudDirty = true
     if (!boss && game.boss) audio.play('alarm')
     if (game.phase === 'playing') {
-      if (reloadBefore > 0 && !game.reloading) audio.play('loaded')
+      if (reloadBefore > 0 && !game.reloading) audio.play('loaded', game.weaponIndex)
       audio.update(game, dt)
     }
     if (health > game.health) audio.play('breach')
@@ -589,6 +633,8 @@ function mountGame(renderer: Renderer) {
   element('loading').hidden = true
   element('actions').inert = false
   deployButton.hidden = false
+  audio.scene = 'cover'
+  audio.unlock(muteButton)
   requestAnimationFrame(frame)
 }
 

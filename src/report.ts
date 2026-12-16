@@ -39,6 +39,7 @@ function line(parent: HTMLElement, title: string, detail: string, earned: boolea
 
 export function drawCollection(title: HTMLElement, list: HTMLElement) {
   title.textContent = `勋章 ${career.earned.filter(Boolean).length}/${medals.length}　通关 ${career.wins} 次　最高 ${career.streak} 连杀`
+  list.replaceChildren()
   medals.forEach(({ name, goal }, i) => line(list, name, `第 ${i + 1} 波 · ${goal}`, career.earned[i]))
 }
 

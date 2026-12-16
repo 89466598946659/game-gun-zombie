@@ -171,6 +171,7 @@ body { background: radial-gradient(ellipse at top, #262923, #0d100f 72%); min-he
 .personal { font-size: 12px; color: #c4c5bf; display: flex; gap: 12px; align-items: center; }
 .personal b { font: bold 21px var(--mono); color: #fff4df; }
 .primary { clip-path: polygon(0 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%); }
+.home { min-height: 46px; margin: 8px 0 0 10px; padding-inline: 16px; }
 #deploy { width: 214px; font-size: 18px; min-height: 56px; }
 #deploy span { font-size: 21px; }
 #career { width: min(100%, 370px); }
@@ -247,6 +248,7 @@ body { background: radial-gradient(ellipse at top, #262923, #0d100f 72%); min-he
   #boss:not([hidden]) ~ #combat #combo { top: 100px; }
   #points b, #streak { font-size: 17px; }
   .shopping { padding: 14px; background: #0b100ef2; }
+  .home { width: 100%; margin-left: 0; }
   .shop button { padding: 7px; font-size: 12px; }
   .shop img { height: 42px; }
   .shop small, .shop-detail { font-size: 11px; }
