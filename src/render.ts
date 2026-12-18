@@ -1,5 +1,9 @@
 // 用 PixiJS 绘制游戏状态。瞄准镜里显示的是另一份放大的场景。
 import { Application, Assets, RendererType, Container, GraphicsContext, FillGradient, Graphics, Sprite, type Texture } from 'pixi.js'
+import { ShotEffects, type Trace } from './shot-effects'
+import { pump, pumpPosition, recoilAt, reloadMotion } from './weapon-motion'
+import { Barricade, barricadeUrl } from './barricade'
+import { EnemyEffects } from './enemy-effects'
 import { ExplosionLayer, explosionUrl } from './explosion'
 import { shotgunIndex, scatter } from './config/weapons'
 import { Weather } from './weather'
@@ -8,8 +12,8 @@ import { pacing } from './config/waves'
 import { acidAttack } from './config/enemies'
 import { labPods, type MapId } from './config/maps'
 import { enemyTypes, type Enemy, type Game, type Position, type Barrel, type ShotTarget } from './game'
-import { EnemyArt, enemyImages, type EnemySprite } from './enemy-art'
-import { createWeapons, weaponImages, createMuzzleFlash } from './weapon-art'
+import { EnemyArt, enemyImages, shieldUrl, type EnemySprite } from './enemy-art'
+import { createWeapons, weaponImages, muzzleUrl, createMuzzleFlash } from './weapon-art'
 
 export interface Point { x: number; y: number }
 interface Target { enemy: Enemy; x: number; y: number; h: number }
@@ -46,9 +50,10 @@ export class Renderer {
   }))
   private readonly fire = new ExplosionLayer()
   private readonly scopedFire = new ExplosionLayer()
-  private readonly fence = new GraphicsContext()
+  private readonly fence = new Barricade()
+  readonly shots = new ShotEffects()
+  private readonly effects = new EnemyEffects()
   private readonly warnings = new GraphicsContext()
-  private fenceState = ''
   private readonly weapon = new Container()
   private readonly muzzleFlash = createMuzzleFlash()
   private readonly reticle = new Graphics()
@@ -83,7 +88,7 @@ export class Renderer {
     // 用 Image 解码内联图片，受限的 WebView 无需 Blob worker 或 fetch。
     Assets.setPreferences({ preferCreateImageBitmap: false })
     // 等所有请求结束后才允许重试，避免上一次的进度混入下一次加载。
-    const urls = [...Object.values(backgrounds), drumUrl, podUrl, explosionUrl, ...Object.values(enemyImages), ...weaponImages]
+    const urls = [...Object.values(backgrounds), drumUrl, podUrl, barricadeUrl, shieldUrl, muzzleUrl, explosionUrl, ...Object.values(enemyImages), ...weaponImages]
     let loaded = 0
     const results = await Promise.allSettled(urls.map(async url => {
       await Assets.load<Texture>(url)
@@ -114,13 +119,15 @@ export class Renderer {
     this.background = new Sprite(texture)
     this.scopedBackground = new Sprite(texture)
     const { normal, scoped } = this.weather
-    this.scene.addChild(this.background, normal.back, this.enemies, this.fire.root, new Graphics(this.fence),
+    this.scene.addChild(this.background, normal.back, this.enemies, new Graphics(this.shots.graphics), this.fire.root, this.fence.normal, this.effects.normal,
       normal.front, new Graphics(this.warnings))
     this.scopeScene.addChild(this.backdrop, this.scopedBackground, scoped.back, this.scopedEnemies,
-      this.scopedFire.root, new Graphics(this.fence), scoped.front, new Graphics(this.warnings))
+      new Graphics(this.shots.graphics), this.scopedFire.root, this.fence.scoped, this.effects.scoped, scoped.front, new Graphics(this.warnings))
     this.scopeScene.mask = this.scopeMask
-    const { core, smoke, casing } = this.muzzleFlash
-    this.weapon.addChild(...this.weapons.map(weapon => weapon.art), smoke, core, casing)
+    const { core, glow, smoke, casing } = this.muzzleFlash
+    // Canvas 后端在枪焰是最后一张可见精灵时可能把加色混合带到下一帧。
+    if (app.renderer.type === RendererType.CANVAS) core.blendMode = glow.blendMode = 'normal'
+    this.weapon.addChild(...this.weapons.map(weapon => weapon.art), smoke, glow, core, casing)
     app.stage.eventMode = 'none'
     app.stage.addChild(this.scene, this.shade, this.scopeScene, this.scopeMask, this.scopeRing,
       this.weapon, this.reticle, this.blast, this.damage)
@@ -140,7 +147,6 @@ export class Renderer {
     const width = this.viewport.clientWidth
     const height = this.viewport.clientHeight
     if (!width || !height) return
-    this.fenceState = ''
     this.width = width
     this.height = height
     this.app.renderer.resize(width, height, Math.min(this.lowQuality ? 1 : 2, devicePixelRatio || 1))
@@ -222,11 +228,12 @@ export class Renderer {
     this.fire.reset()
     this.scopedFire.reset()
     for (const blast of game.blasts) {
+      const kind = blast.barrel ? 'barrel' : 'bomber'
       const point = this.project(blast)
       const y = point.y - point.h * (blast.barrel ? .32 : .6)
       const size = Math.min(this.height * .52, point.h * (blast.barrel ? 1.6 : 1.34))
-      this.fire.draw(point.x, y, size, blast.age, blast.lane, motion)
-      if (this.scopeScene.visible) this.scopedFire.draw(point.x, y, size, blast.age, blast.lane, motion)
+      this.fire.draw(point.x, y, size, blast.age, blast.lane, motion, kind)
+      if (this.scopeScene.visible) this.scopedFire.draw(point.x, y, size, blast.age, blast.lane, motion, kind)
     }
   }
 
@@ -242,7 +249,12 @@ export class Renderer {
   // 垂直位置从脚底算起，以敌人身高为单位。
   shotTargets(game: Game, aim: Point) {
     const targets = this.targets(game.enemies).reverse()
-    const trace = (point: Point) => this.targetAt(game, point, targets) ?? { head: false }
+    const trace = (point: Point): Trace => {
+      const hit = this.targetAt(game, point, targets)
+      const target = hit?.enemy && targets.find(view => view.enemy === hit.enemy)
+      const side = target && point.x < target.x ? -1 : 1
+      return { ...point, head: false, ...hit, side, size: target?.h ?? 90 }
+    }
     if (game.weaponIndex !== shotgunIndex) return [trace(aim)]
     return scatter.map(offset => trace({ x: aim.x + offset.x * this.height, y: aim.y + offset.y * this.height }))
   }
@@ -270,7 +282,7 @@ export class Renderer {
   // zoom 和 swap 的范围是 0 到 1。shotAge 是距上次射击的秒数。
   // hit 是命中标记的剩余时间。开启减少动态效果时 motion 为 false。
   draw(game: Game, aim: Point, effects: {
-    armed: boolean; explosion?: Point & { age: number }; zoom: number; shotAge: number; hit: number; head: boolean; time: number; swap: number; motion: boolean
+    dt: number; shotInterval: number; armed: boolean; explosion?: Point & { age: number }; zoom: number; shotAge: number; hit: number; head: boolean; time: number; swap: number; motion: boolean
   }) {
     const { zoom, shotAge, hit, head, time, swap, motion } = effects
     if (!this.width || !this.height) return
@@ -281,10 +293,7 @@ export class Renderer {
     }
     const playing = game.phase === 'playing'
     const scopeVisible = playing && zoom > 0
-    // 快速上升，随后指数衰减。
-    const recoil = playing && motion && shotAge < 0.35
-      ? (1 - Math.exp(-190 * (shotAge + 0.008))) * Math.exp(-17 * shotAge) * game.weapon.kick
-      : 0
+    const recoil = playing && motion ? recoilAt(shotAge, game.weaponIndex) * game.weapon.kick : 0
     this.shade.visible = scopeVisible
     this.scopeScene.visible = scopeVisible
     this.scopeRing.visible = scopeVisible
@@ -304,14 +313,15 @@ export class Renderer {
     const targets = this.targets(game.enemies)
     const tint = this.weather.draw(game, this.width, this.height, motion, scopeVisible, this.lowQuality)
     this.background.tint = this.scopedBackground.tint = tint
+    this.shots.draw(playing ? effects.dt : 0, motion, this.lowQuality)
     this.drawStreet(game, motion)
-    this.drawEnemies(game, targets, scopeVisible)
+    this.drawEnemies(game, targets, scopeVisible, motion)
     this.drawFence(game, targets, motion)
     this.weapon.visible = playing ? zoom < 1 : game.phase === 'ready'
     if (this.weapon.visible) {
       const weaponAim = playing ? aim : { x: this.width * 0.76, y: this.height * 0.61 }
       this.weapon.alpha = 1 - zoom
-      this.drawWeapon(game, weaponAim, playing ? shotAge : Infinity, recoil, motion ? time : 0)
+      this.drawWeapon(game, weaponAim, playing ? shotAge : Infinity, recoil, motion ? time : 0, effects.shotInterval, motion)
       this.weapon.y += (zoom + swap) * this.height * 0.27
     }
     this.reticle.visible = playing
@@ -327,7 +337,7 @@ export class Renderer {
     if (playing && effects.armed) this.blast.circle(aim.x, aim.y, this.radius)
       .fill({ color: 0xffae37, alpha: .12 }).stroke({ color: 0xffce70, width: 2 })
     const flash = effects.explosion
-    if (flash && playing) this.fire.draw(flash.x, flash.y, this.radius * 2, flash.age, 1, motion)
+    if (flash && playing) this.fire.draw(flash.x, flash.y, this.radius * 2, flash.age, 1, motion, 'grenade')
     this.damage.visible = game.impact > 0
     this.damage.alpha = game.impact * 1.35
     this.app.render()
@@ -335,58 +345,21 @@ export class Renderer {
 
   // 围栏只在外观变化时重绘，攻击进度条则每帧重绘。
   private drawFence(game: Game, targets: Target[], motion: boolean) {
-    const { armor, obstacle } = game.levels
-    const state = [armor, obstacle, game.barrier > 0, Math.ceil(game.health / 25)].join('-')
-    if (state !== this.fenceState) {
-      this.fenceState = state
-      const g = this.fence.clear()
-      const w = this.width
-      const y = this.height * 0.89
-      if (game.barrier) g.rect(0, y - 8, w, 7).fill('#79d3be')
-      const rail = armor ? '#484d48' : '#4a3829'
-      const trim = armor ? '#949888' : '#8e7553'
-      const count = Math.max(4, Math.round(w / 135))
-      const span = w / count
-      // 用独立的木板表现破损，看不到 HUD 时也能判断围栏状态。
-      for (let i = 0; i < count; i++) {
-        const x = span * i
-        const broken = game.health <= 75 - (i % 4) * 25
-        for (let j = 0; j < 2; j++) {
-          const top = y + j * 34
-          if (broken && j === 0) {
-            g.poly([x, top, x + span * 0.52, top, x + span * 0.31, top + 7,
-              x + span * 0.45, top + 17, x, top + 17]).fill(rail)
-            continue
-          }
-          g.rect(x, top, span, 21).fill('#171711')
-            .rect(x, top, span, 17).fill(rail).rect(x, top, span, 2).fill(trim)
-            .rect(x + 9, top + 12, span * 0.66, 1).fill('#211e1777')
-          for (let k = 0; k < 3; k++) {
-            const a = x + span / 2 + (k - 1) * 11
-            g.poly([a, top + 3, a + 6, top + 3, a, top + 15, a - 6, top + 15]).fill('#c18c41')
-          }
-        }
-        g.rect(x - 8, y - 8, 16, 85).fill('#24241f')
-          .rect(x - 7, y - 7, 12, 83).fill(trim).rect(x - 5, y - 5, 10, 82).fill(rail)
-        for (const offset of [8, 42]) g.circle(x, y + offset, 2.4).fill('#b0a086')
-        if (armor === 2) g.rect(x - 10, y + 19, 20, 9).fill('#899188')
-        if (obstacle) g.rect(x + 11, y + 6, 5 + obstacle * 6, 4).fill('#72c7bd')
+    this.fence.draw(game, this.width, this.height)
+    this.effects.reset()
+    for (const hit of game.impacts) {
+      if (motion && hit.kind === 'spitter') {
+        const { x } = this.project({ lane: hit.lane, progress: 1 })
+        this.effects.splash(x, this.height * .89, game.elapsed - hit.time)
       }
     }
     const bars = this.warnings.clear()
     for (const { enemy, x, y, h } of targets) {
       if (enemy.death !== null) continue
       if (enemy.kind === 'screamer') {
-        const pulse = motion ? enemy.age * 1.6 % 1 : .5
-        for (const side of [-1, 1]) {
-          for (const r of [.19, .29]) {
-            const x0 = x + side * (r + .1 * pulse) * h
-            bars.moveTo(x0, y - h * .99).quadraticCurveTo(x0 + side * h * .16, y - h * .85, x0, y - h * .71)
-              .stroke({ color: 0xff81ee, width: 2, alpha: 1 - pulse * .55 })
-          }
-        }
+        this.effects.scream(x, y - h * .86, h, enemy.age, motion)
       }
-      if (enemy.hastened) bars.ellipse(x, y, h * .24, h * .045).stroke({ color: 0xe572ee, width: 2 })
+      if (enemy.hastened) this.effects.haste(x, y, h)
       const ranged = enemy.kind === 'spitter' && enemy.progress >= acidAttack.stop
       if (!ranged && enemy.progress < 1) continue
       const top = y - h - 14
@@ -400,9 +373,8 @@ export class Renderer {
       const t = drop.age / acidAttack.flight
       const x = start.x + (end.x - start.x) * t
       const y = (start.y - start.h * .92) * (1 - t) + end.y * .95 * t - Math.sin(t * Math.PI) * this.height * .16
-      const r = 4 + 7 * t
-      bars.circle(x, y, r * 1.65).fill('#aaff4838').circle(x, y, r).fill('#84d023')
-        .circle(x - r * .22, y - r * .25, r * .54).fill('#eaff9a')
+      const dy = end.y * .95 - (start.y - start.h * .92) - Math.cos(t * Math.PI) * Math.PI * this.height * .16
+      this.effects.spit(x, y, 4 + 7 * t, Math.atan2(dy, end.x - start.x), motion)
     }
     if (game.map === 'lab' && game.rushUntil > game.elapsed) {
       for (const lane of labPods.lanes) {
@@ -418,7 +390,7 @@ export class Renderer {
   }
 
   // 每个敌人在普通画面和镜内各有一个精灵，离场后一并移除。
-  private drawEnemies(game: Game, targets: Target[], scopeVisible: boolean) {
+  private drawEnemies(game: Game, targets: Target[], scopeVisible: boolean, motion: boolean) {
     const active = new Set<number>()
     for (const target of targets) {
       const { enemy, x, y, h } = target
@@ -432,9 +404,10 @@ export class Renderer {
         this.scopedEnemies.addChild(scoped.root)
         this.enemyViews.set(enemy.id, view)
       }
-      this.enemyArt.pose(view.normal, enemy, x, y, h, y)
+      const reaction = this.shots.reactions.get(enemy)
+      this.enemyArt.pose(view.normal, enemy, x, y, h, motion, reaction)
       view.normal.root.alpha *= game.visibility(enemy)
-      if (scopeVisible) this.enemyArt.pose(view.scoped, enemy, x, y, h, y)
+      if (scopeVisible) this.enemyArt.pose(view.scoped, enemy, x, y, h, motion, reaction)
       view.scoped.root.alpha = view.normal.root.alpha
     }
     for (const [id, view] of this.enemyViews) {
@@ -446,41 +419,55 @@ export class Renderer {
   }
 
   // 武器会轻微跟随瞄准点，静止时晃动，开枪时后坐，换弹时下沉。
-  private drawWeapon(game: Game, aim: Point, shotAge: number, recoil: number, time: number) {
+  private drawWeapon(game: Game, aim: Point, shotAge: number, recoil: number, time: number, interval: number, motion: boolean) {
     const reloadProgress = game.reloading > 0 ? 1 - game.reloading / game.weapon.reload : 0
-    const reloadDip = Math.sin(Math.PI * reloadProgress) ** 0.72
+    const shotgun = game.weaponIndex === shotgunIndex
+    const { dip, seat } = reloadMotion(motion ? reloadProgress : 0, shotgun)
+    const slide = motion && shotgun ? pumpPosition(shotAge / interval) : 0
+    this.weapons[shotgunIndex].forearm!.position.set(slide * 60, slide * 23)
+    const settle = motion && shotAge < .46 ? Math.sin(shotAge * 28) * Math.exp(-9 * shotAge) * game.weapon.kick : 0
     const scale = Math.min(this.width / 510, this.height / 425, 2.2)
     const x = this.width - 145 * scale + (aim.x - this.width * 0.5) * 0.045
-      + Math.sin(time * 1.12) * 1.5 + recoil * 10 + reloadDip * 24
-    const y = this.height * 1.10 + (aim.y - this.height * 0.5) * 0.08
-      + Math.sin(time * 2.3) * 2 - recoil * 14 + reloadDip * 87
+      + Math.sin(time * 1.12) * 1.5 + (recoil * 11 + dip * 28 - slide * 7) * scale
+    // 竖屏按枪身比例限制下沉距离，避免枪身被触屏按钮完全遮住。
+    const y = this.height + Math.min(this.height * .10, 43 * scale) + (aim.y - this.height * 0.5) * 0.08
+      + Math.sin(time * 2.3) * 2 - (recoil * 12 - dip * 40 + seat * 8 - slide * 6) * scale
     this.weapon.position.set(x, y)
-    this.weapon.scale.set(scale * (1 + recoil * 0.036))
+    this.weapon.scale.set(scale * (1 + recoil * .036))
     this.weapon.rotation = (aim.x - this.width * 0.5) / this.width * 0.16
-      + recoil * 0.082 - reloadDip * 0.28
+      + recoil * .073 + settle * .028 - dip * .19 + seat * .045 - slide * .045
     this.weapons.forEach(({ art }, index) => { art.visible = index === game.weaponIndex })
 
     const { muzzle } = this.weapons[game.weaponIndex]
-    const { core, smoke, casing } = this.muzzleFlash
-    core.visible = shotAge < 0.058
-    smoke.visible = shotAge < 0.32
-    casing.visible = shotAge > 0.014 && shotAge < 0.28
+    const { core, glow, smoke, casing } = this.muzzleFlash
+    // 同一发子弹的变化值保持固定，也不消耗玩法使用的随机数。
+    const variation = Math.sin(game.waveStats.shots * 73.9)
+    const ejection = shotAge - (shotgun ? pump.eject * interval : .014)
+    core.visible = glow.visible = shotAge < .075
+    smoke.visible = shotAge < .44
+    casing.visible = motion && ejection >= 0 && ejection < .32
     if (core.visible) {
+      const size = (shotgun ? 105 : 73) + variation * 10 + recoil * 9
       core.position.copyFrom(muzzle)
-      core.rotation = -0.72
-      core.scale.set(0.88 + recoil * 0.29)
-      core.alpha = 1 - shotAge / 0.058
+      core.rotation = -1.19 + variation * .14
+      core.scale.set((variation > 0 ? 1 : -1) * size / 360, size / 322)
+      core.alpha = 1 - (shotAge / .075) ** 2
+      glow.position.copyFrom(muzzle)
+      glow.scale.set(size / 72)
+      glow.alpha = core.alpha * .64
     }
     if (smoke.visible) {
-      smoke.position.set(muzzle.x - 24 * shotAge, muzzle.y - 64 * shotAge)
-      smoke.scale.set(0.7 + shotAge * 1.7)
-      smoke.alpha = 1 - shotAge / 0.32
+      smoke.position.set(muzzle.x - 52 * shotAge, muzzle.y - 45 * shotAge)
+      smoke.rotation = -.65 + shotAge + variation * .2
+      smoke.scale.set(.115 + shotAge * .39)
+      smoke.alpha = .39 * (1 - shotAge / .44)
     }
     if (casing.visible) {
-      // 简单的抛物线轨迹。
-      casing.position.set(16 + shotAge * 410, -90 - shotAge * 177 + shotAge ** 2 * 620)
-      casing.rotation = shotAge * 23
-      casing.alpha = 1 - shotAge / 0.28
+      casing.texture = shotgun ? this.muzzleFlash.shell : this.muzzleFlash.brass
+      casing.scale.set(shotgun ? .105 : .073)
+      casing.position.set(-15 + ejection * 470, -102 - ejection * 340 + ejection ** 2 * 850)
+      casing.rotation = ejection * 23 + variation
+      casing.alpha = Math.min(1, (.32 - ejection) * 9)
     }
   }
 

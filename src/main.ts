@@ -8,6 +8,8 @@ import { maps, type MapId } from './config/maps'
 import { backgrounds } from './map-art'
 import { clearedMaps, drawCollection, reportCard, saveWave, bestWave } from './report'
 import { Game, conditions, medals, enraged, freezeDuration, weapons, type Phase } from './game'
+import { pump } from './weapon-motion'
+import { shotgunIndex } from './config/weapons'
 import { Renderer } from './render'
 import { GameAudio } from './audio'
 
@@ -118,6 +120,7 @@ function mountGame(renderer: Renderer) {
   let scope = false
   let fireHeld = false
   let shotAge = Infinity
+  let shotInterval = 1
   let hit = 0
   let toastSeconds = 0
   let previousBest = 0
@@ -372,6 +375,7 @@ function mountGame(renderer: Renderer) {
     intro.hidden = true
     armed = false
     explosion = undefined
+    renderer.shots.clear()
     zoom = swap = 0
     setScope(false)
     fireHeld = false
@@ -489,14 +493,15 @@ function mountGame(renderer: Renderer) {
   function reload() {
     if (!game.reload()) return
     hudDirty = true
-    audio.play('reload', game.weaponIndex)
+    audio.play('reload', game.weaponIndex, game.reloading)
     showToast('换弹中')
   }
 
   // 扣一次扳机：先确定目标，再根据结果给出反馈。
   function shoot() {
     if (game.recover > 0 || game.reloading > 0) return
-    const [target, ...extra] = renderer.shotTargets(game, aim)
+    const traces = renderer.shotTargets(game, aim)
+    const [target, ...extra] = traces
     const kills = game.kills
     const previousScore = game.score
     const boss = game.boss
@@ -509,16 +514,18 @@ function mountGame(renderer: Renderer) {
       return
     }
     hudDirty = true
-    head = result === 'critical' || target.head
+    renderer.shots.record(game, traces, viewport.clientHeight)
+    head = traces.some((trace, i) => trace.head && game.pelletResults[i] !== 'miss')
     hit = 0
     shotAge = 0
+    shotInterval = game.recover
     audio.shot(game.weaponIndex)
     if (result !== 'miss') {
       hit = 0.17
       if (result === 'shield' || result === 'break') {
         audio.play('metal')
         showToast(result === 'break' ? '盾牌击碎' : '盾牌格挡 · 瞄准头部')
-      } else audio.play(head ? 'headshot' : 'hit')
+      } else if (result !== 'barrel') audio.play(head ? 'headshot' : 'hit')
     }
     if (result === 'barrel') showToast(`油桶引爆 · +${game.score - previousScore} 分`)
     if (result === 'kill' || result === 'critical') {
@@ -533,7 +540,7 @@ function mountGame(renderer: Renderer) {
         { transform: 'translate(-50%, 0)', opacity: 1 },
         { transform: reducedMotion.matches ? 'translate(-50%, 0)' : 'translate(-50%, -36px)', opacity: 0 },
       ], 850).onfinish = () => pop.remove()
-    } else if (result === 'hit' && target?.head) {
+    } else if (result === 'hit' && head) {
       showToast('爆头命中')
     }
     if (boss) {
@@ -601,7 +608,7 @@ function mountGame(renderer: Renderer) {
       const before = game.kills
       if (game.grenade(renderer.blastTargets(game.enemies, aim))) {
         explosion = { ...aim, age: 0 }
-        audio.play('blast')
+        audio.blast('grenade')
         showToast(`手雷 · 击退 ${game.kills - before}`)
       }
       armed = false
@@ -699,14 +706,20 @@ function mountGame(renderer: Renderer) {
     }
     if (health > game.health) audio.play('breach')
     if (heardBlasts !== game.blastCount) {
+      // 同帧连锁爆炸只播放一次主爆声，优先使用油桶的燃烧尾音。
+      const recent = game.blasts.slice(heardBlasts - game.blastCount)
       heardBlasts = game.blastCount
-      audio.play('blast')
+      audio.blast(recent.some(blast => blast.barrel) ? 'barrel' : 'bomber')
       updateRecord()
       hudDirty = true
     }
     if (shownPhase !== game.phase) refreshPhase()
     if (fireHeld && game.reloading === 0) shoot()
     if (explosion && (explosion.age += dt) >= .9) explosion = undefined
+    if (game.phase === 'playing' && game.weaponIndex === shotgunIndex) {
+      if (shotAge < shotInterval * pump.pull && shotAge + dt >= shotInterval * pump.pull) audio.play('pump-pull')
+      if (shotAge < shotInterval * pump.lock && shotAge + dt >= shotInterval * pump.lock) audio.play('pump-lock')
+    }
     shotAge += dt
     hit = Math.max(0, hit - dt)
     toastSeconds = Math.max(0, toastSeconds - dt)
@@ -724,7 +737,7 @@ function mountGame(renderer: Renderer) {
     zoom = motion ? Math.max(0, Math.min(1, zoom + (scope ? dt : -dt) / 0.2)) : Number(scope)
     swap = motion ? Math.max(0, swap - dt / 0.2) : 0
     if (game.phase !== 'ready') renderer.draw(game, aim, {
-      armed, explosion,
+      armed, explosion, shotInterval, dt,
       zoom: zoom * zoom * (3 - 2 * zoom), shotAge, hit, head, time: now / 1000, swap, motion,
     })
     trackFrame(now, game)

@@ -1,6 +1,7 @@
 // 声音混合。有录音时播放录音，没有时全部用合成音。
 // 信号路径：音乐 / 环境 / 战斗 -> 压缩器 -> 总音量。界面音效直接进入总音量。
 import { shotgunIndex, weapons } from './config/weapons'
+import type { BlastKind } from './explosion'
 import type { Game } from './game'
 import { loopPadding, Samples } from './samples'
 
@@ -25,7 +26,7 @@ const groans = {
 }
 const stepRates = { screamer: 1.1, spitter: .92, bomber: 1.05, shield: .86, walker: 0.95, runner: 1.12, heavy: 0.75, boss: 0.65 }
 
-type Cue = 'metal' | 'blast' | 'click' | 'alarm' | 'freeze' | 'hit' | 'headshot' | 'reload' | 'empty' | 'loaded' | 'start' | 'breach'
+type Cue = 'metal' | 'pump-pull' | 'pump-lock' | 'click' | 'alarm' | 'freeze' | 'hit' | 'headshot' | 'reload' | 'empty' | 'loaded' | 'start' | 'breach'
 
 export type Channel = 'music' | 'ambience' | 'combat'
 // 界面音效不经过场景输出，暂停和补给时按钮仍有声音。
@@ -87,6 +88,7 @@ export class GameAudio {
   }
 
   set scene(value: Scene) {
+    if (value !== 'battle') this.stopReload()
     this.currentScene = value
     this.syncOutput()
   }
@@ -302,9 +304,10 @@ export class GameAudio {
     const profile = shotProfiles[weaponIndex]
     const now = context.currentTime
     if (weaponIndex === shotgunIndex) {
+      // TODO: 补录 shot-shotgun.mp3，替换降调狙击枪录音和低频合成层。
+      if (this.sample(context, 'shot-shotgun', .57, .98 + Math.random() * .04)) return
       this.noiseBurst(context, now, .26, 'lowpass', 2200, 120, .44)
       this.tone(context, now, 112, 36, .23, .3, 'sine')
-      for (const delay of [.39, .54]) this.noiseBurst(context, now + delay, .1, 'bandpass', 1550, 480, .2)
     }
     const rate = weaponIndex === shotgunIndex ? .79 : .97
     if (this.sample(context, profile.sample, profile.gain, rate + Math.random() * .06)) return
@@ -322,18 +325,44 @@ export class GameAudio {
     this.noiseBurst(context, now + 0.035, 0.024, 'bandpass', 2100, 950, 0.12)
   }
 
-  play(cue: Cue, weaponIndex = 0) {
+  blast(kind: BlastKind) {
+    const context = this.audioContext()
+    if (!context) return
+    // TODO: 补录 blast-grenade、blast-barrel、blast-bomber 三种独立爆炸声。
+    if (this.sample(context, `blast-${kind}`, .56, .96 + Math.random() * .08)) return
+    const now = context.currentTime
+    const fuel = kind === 'barrel'
+    const shell = kind === 'grenade'
+    this.noiseBurst(context, now, .08, 'highpass', shell ? 3500 : 1450, 370, shell ? .34 : .24)
+    this.tone(context, now, shell ? 182 : 119, 34, fuel ? .68 : .4, .27, 'sine')
+    this.noiseBurst(context, now, fuel ? 1.1 : .56, 'lowpass', fuel ? 2150 : 1650, 90, .42)
+    if (fuel) {
+      this.noiseBurst(context, now + .14, .86, 'bandpass', 1150, 240, .28)
+    } else {
+      for (const delay of [.046, .091, .148]) {
+        this.noiseBurst(context, now + delay, shell ? .036 : .082, 'bandpass',
+          (shell ? 4600 : 920) * (.8 + Math.random() * .4), shell ? 1200 : 135, .14)
+      }
+    }
+  }
+
+  play(cue: Cue, weaponIndex = 0, reloadTime: number = weapons[weaponIndex].reload) {
     const context = this.audioContext()
     if (!context) return
     const now = context.currentTime
     if (cue === 'metal') {
+      if (this.sample(context, 'hit-metal', .37)) return
       this.tone(context, now, 1450, 920, .16, .1, 'triangle')
       this.noiseBurst(context, now, .09, 'bandpass', 3800, 800, .22)
       return
     }
-    if (cue === 'blast') {
-      this.tone(context, now, 145, 32, .5, .35, 'sine')
-      this.noiseBurst(context, now, .72, 'lowpass', 1700, 80, .48)
+    if (cue === 'pump-pull' || cue === 'pump-lock') {
+      // TODO: 补录 pump-pull.mp3、pump-lock.mp3 两段独立机械声，分别同步后拉和闭锁。
+      const pull = cue === 'pump-pull'
+      if (this.sample(context, cue, .33)) return
+      this.noiseBurst(context, now, pull ? .15 : .07, 'bandpass', pull ? 2400 : 3900, 640, .19)
+      this.tone(context, now, pull ? 255 : 360, 96, .054, .065, 'triangle')
+      if (!pull) this.noiseBurst(context, now + .026, .04, 'highpass', 2900, 1300, .12)
       return
     }
     if (cue === 'freeze') {
@@ -359,9 +388,17 @@ export class GameAudio {
     }
     if (cue === 'reload') {
       this.stopReload()
+      if (weaponIndex === shotgunIndex) {
+        // TODO: 补录 reload-shotgun.mp3，替换当前借用的弹匣装卸声。
+        const insert = this.sample(context, 'reload-shotgun', .33)
+        if (insert) {
+          this.reloadSounds = [insert]
+          return
+        }
+      }
       const set = weaponIndex === 1 ? 'reload-burst' : 'reload'
       const out = this.sample(context, `${set}-out`, 0.32)
-      const into = this.sample(context, `${set}-in`, 0.26, 1, 'combat', weapons[weaponIndex].reload * 0.55)
+      const into = this.sample(context, `${set}-in`, 0.26, 1, 'combat', reloadTime * .55)
       this.reloadSounds = [out, into].filter(source => !!source)
       if (out && into) return
       this.stopReload()
@@ -376,7 +413,11 @@ export class GameAudio {
       return
     }
     if (cue === 'hit' || cue === 'headshot') {
+      // TODO: 补录 hit-body、hit-head、hit-metal，保留短起音，避免长尾遮盖连发枪声。
       const head = cue === 'headshot'
+      if (this.sample(context, head ? 'hit-head' : 'hit-body', .41, .96 + Math.random() * .08)) return
+      this.tone(context, now + .012, head ? 224 : 152, 51, .1, .15, 'sine')
+      this.noiseBurst(context, now + .013, .093, 'lowpass', 1450, 210, .32)
       this.noiseBurst(context, now + 0.017, 0.06, 'bandpass', head ? 2500 : 680, 360, head ? 0.34 : 0.28)
       if (head) this.tone(context, now + 0.019, 975, 530, 0.09, 0.11, 'triangle')
       return

@@ -78,6 +78,8 @@ export class Game {
   light = 0
   cooldown = 0
 
+  // 与射线顺序一一对应，供渲染和音效区分盾牌、目标与落空。统计仍按扳机次数计算。
+  readonly pelletResults: ReturnType<Game['pellet']>[] = []
   private lastHit?: Enemy
   acid: (Position & { age: number })[] = []
   get blackout() { return this.map === 'hospital' && this.elapsed % 12 >= 8 && !this.light }
@@ -216,7 +218,7 @@ export class Game {
   impact = 0
   elapsed = 0
   rushUntil = 0
-  readonly impacts: { lane: number; time: number }[] = []
+  readonly impacts: { lane: number; time: number; kind: EnemyKind }[] = []
   private nextSpawn: number = pacing.firstSpawn
   private spawned = 0
   private streakTime = 0
@@ -295,6 +297,7 @@ export class Game {
     this.enemies = []
     this.detonated = this.light = this.cooldown = 0
     this.blasts = []
+    this.pelletResults.length = 0
     this.lastHit = undefined
     this.acid = []
     this.barrels = this.map === 'city' ? [-.68, 0, .68].map((lane, i) => ({
@@ -436,7 +439,7 @@ export class Game {
       this.revived = true
       this.health = 30
     }
-    this.impacts.push({ lane: enemy.lane, time: this.elapsed })
+    this.impacts.push({ lane: enemy.lane, time: this.elapsed, kind: enemy.kind })
     this.impact = 0.5
   }
 
@@ -471,6 +474,7 @@ export class Game {
   shoot(enemy?: Enemy, head = false, barrel?: Barrel, extra: ShotTarget[] = []) {
     if (this.phase !== 'playing' || this.recover > 0 || this.reloading > 0) return 'blocked'
     if (this.ammo === 0) return 'empty'
+    this.pelletResults.length = 0
     this.waveStats.shots++
     this.magazines[this.weaponIndex] -= 1
     this.recover = this.weapon.recover
@@ -481,6 +485,7 @@ export class Game {
     const pushed = new Set<Enemy>()
     for (const target of targets) {
       const hit = this.pellet(target)
+      this.pelletResults.push(hit)
       if (order.indexOf(hit) > order.indexOf(result)) result = hit
       if (this.weaponIndex === shotgunIndex && hit === 'hit' && target.enemy) pushed.add(target.enemy)
     }

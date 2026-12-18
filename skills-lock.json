@@ -1,0 +1,45 @@
+{
+  "skills": {
+    "game-playtest": {
+      "commit": "9eb71b6f05d57134d5f7ec35875f9e6bf0338eb4",
+      "computedHash": "8a026ade1edc0b1e06a74005b83d4785eb2898547dbe6f866eaf5f7c31e4616a",
+      "installMode": "copy",
+      "skillPath": "plugins/game-studio/skills/game-playtest/SKILL.md",
+      "source": "openai/plugins",
+      "sourceType": "github"
+    },
+    "game-ui-frontend": {
+      "commit": "9eb71b6f05d57134d5f7ec35875f9e6bf0338eb4",
+      "computedHash": "32f848241f09b583118f62425822824864f9efffc462b29ea384e2e2e6653d4d",
+      "installMode": "copy",
+      "skillPath": "plugins/game-studio/skills/game-ui-frontend/SKILL.md",
+      "source": "openai/plugins",
+      "sourceType": "github"
+    },
+    "pixijs": {
+      "commit": "d87a2c50b5ab022e60365827854923bd9d1de48f",
+      "computedHash": "07c27f721df5b1ddf896548054022ded991da53d4e796b9c8c73c2221e6ac11e",
+      "installMode": "copy",
+      "skillPath": "skills/pixijs/SKILL.md",
+      "source": "pixijs/pixijs-skills",
+      "sourceType": "github"
+    },
+    "playwright": {
+      "commit": "49f948faa9258a0c61caceaf225e179651397431",
+      "computedHash": "a0149efae268096a4fd7fd05a701a1a4c54fe9ef4af551595f7ea75201d9e7e8",
+      "installMode": "copy",
+      "skillPath": "skills/.curated/playwright/SKILL.md",
+      "source": "openai/skills",
+      "sourceType": "github"
+    },
+    "web-game-foundations": {
+      "commit": "9eb71b6f05d57134d5f7ec35875f9e6bf0338eb4",
+      "computedHash": "8fac38faa5c1d15e065e3db94d2121d4aeb20cfc181b75fd996a9a1dbbd81629",
+      "installMode": "copy",
+      "skillPath": "plugins/game-studio/skills/web-game-foundations/SKILL.md",
+      "source": "openai/plugins",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

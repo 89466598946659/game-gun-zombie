@@ -147,6 +147,7 @@ export class Weather {
 
     // 围栏最近受到攻击时飞溅的碎屑。
     for (const hit of game.impacts) {
+      if (hit.kind === 'spitter') continue
       if (!motion) break
       this.particleCount += 12
       const t = game.elapsed - hit.time

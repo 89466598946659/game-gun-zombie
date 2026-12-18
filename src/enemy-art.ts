@@ -1,6 +1,8 @@
 import { Assets, Container, Graphics, GraphicsContext, Rectangle, Sprite, Texture } from 'pixi.js'
+import type { Reaction } from './shot-effects'
 import { enraged, type Enemy, type EnemyKind } from './game'
 import { acidAttack } from './config/enemies'
+import shieldUrl from '../assets/images/shield.webp'
 import screamer from '../assets/images/screamer.webp'
 import spitter from '../assets/images/spitter.webp'
 import bomber from '../assets/images/bomber.webp'
@@ -8,6 +10,8 @@ import walker from '../assets/images/walker.webp'
 import runner from '../assets/images/runner.webp'
 import boss from '../assets/images/foreman.webp'
 import heavy from '../assets/images/heavy.webp'
+
+export { shieldUrl }
 
 // 依次为 x、y、宽、高和水平轴心。站立姿势的轴心对准头部。
 const atlasFrames = {
@@ -83,30 +87,31 @@ export class EnemyArt {
     const root = new Container()
     const body = new Sprite(this.frames[kind][0])
     root.addChild(new Graphics(this.shadow), body)
-    const shield = new Graphics()
-    if (kind === 'shield') {
-      shield.poly([-.21,-.76,-.15,-.82,.15,-.82,.21,-.76,.21,-.2,0,-.12,-.21,-.2])
-        .fill('#303938').stroke({ color: '#b4bdad', width: .018 })
-        .rect(-.18,-.72,.36,.47).fill('#505952')
-        .rect(-.16,-.68,.32,.055).fill('#101918')
-      for (const y of [-.55,-.43]) shield.poly([-.15,y,0,y-.06,.15,y,.15,y+.065,0,y+.005,-.15,y+.065]).fill('#ffc05a')
-      root.addChild(shield)
+    const shield = kind === 'shield' ? root.addChild(new Sprite(Assets.get<Texture>(shieldUrl))) : undefined
+    if (shield) {
+      shield.anchor.set(.5, 0)
+      shield.setSize(.47, .71)
+      shield.y = -.82
     }
     return { root, body, shield }
   }
 
   // 选出行走、攻击、受击或倒地的画面帧，再摆放精灵。
-  pose(art: EnemySprite, enemy: Enemy, x: number, y: number, height: number, depthOrder: number) {
+  pose(art: EnemySprite, enemy: Enemy, x: number, y: number, height: number, motion: boolean, reaction?: Reaction) {
     const { root, body } = art
-    art.shield.visible = enemy.shield > 0 && enemy.death === null
-    art.shield.tint = enemy.hit > .12 ? 0xffbb70 : enemy.shield <= 2 ? 0xbd9170 : 0xffffff
+    if (art.shield) {
+      art.shield.visible = enemy.shield > 0 && enemy.death === null
+      art.shield.tint = enemy.hit > .12 ? 0xffbb70 : enemy.shield <= 2 ? 0xbd9170 : 0xffffff
+      art.shield.rotation = Math.sin(enemy.age * 5) * .025
+    }
     const frames = this.frames[enemy.kind]
     const death = enemy.death
     const walk = Math.floor(enemy.age * stepRate[enemy.kind] + enemy.id * 3) % 8
     // TODO: 有独立喷吐动作图后，替换蓄力时复用的受击姿势，并校准嘴部发射点。
     const attacking = enemy.progress === 1 || (enemy.kind === 'spitter' && enemy.progress >= acidAttack.stop)
     const pose = attacking ? (enemy.attack > 0.8 ? 9 : enemy.attack < 0.1 ? 10 : 0) : walk
-    const frame = death !== null ? Math.min(frames.length - 1, fallStart + Math.floor(death / 0.08))
+    const fallTime = reaction?.head ? .065 : enemy.kind === 'heavy' || enemy.kind === 'boss' ? .095 : .08
+    const frame = death !== null ? Math.min(frames.length - 1, fallStart + Math.floor(death / fallTime))
       : enemy.hit > 0 ? 8 + Math.floor((0.20 - enemy.hit) * 15) : pose
     const texture = frames[frame]
     root.position.set(x, y)
@@ -114,7 +119,7 @@ export class EnemyArt {
     const fade = death === null ? 1 : Math.min(1, (3 - death) / 0.65)
     const dissolve = enemy.kind === 'bomber' && death !== null ? Math.max(0, 1 - death / .14) : 1
     root.alpha = (0.82 + enemy.progress * 0.18) * fade * dissolve
-    root.zIndex = depthOrder
+    root.zIndex = y
     body.texture = texture
     body.anchor.copyFrom(texture.defaultAnchor!)
     // 倒地时保持固定的像素比例，让躺倒的姿势贴近地面。
@@ -122,12 +127,20 @@ export class EnemyArt {
     // 每隔一个敌人左右翻转，避免尸群看起来千篇一律。
     body.scale.set(enemy.id % 2 ? -scale : scale, scale)
     const side = enemy.id % 2 ? -1 : 1
-    const flinch = death === null ? Math.sin(Math.PI * enemy.hit / 0.2) : 0
-    const collapse = death === null ? 0 : Math.min(1, death / 0.56)
-    body.rotation = side * (0.035 * flinch + 0.045 * Math.sin(Math.PI * collapse))
-    body.x = side * (0.04 * flinch + collapse * 0.06)
-    body.y = -0.018 * Math.sin(Math.PI * collapse)
-    body.tint = enemy.hit > 0.13 && (death ?? 0) < 0.07 ? 0xffb097 : enemy.chilled > 0 ? 0x86ddff : enemy.hastened ? 0xffa7e2 : enemy.armor ? 0xa5d9ff : enraged(enemy) ? 0xff8966 : 0xe6e7dc
+    const direction = reaction?.side ?? side
+    const hitAge = death ?? (.2 - enemy.hit)
+    const flinch = motion && hitAge < .2 ? Math.sin(Math.PI * Math.sqrt(hitAge / .2)) : 0
+    const collapse = !motion || death === null ? 0 : Math.min(1, death / (fallTime * 6))
+    const weight = enemy.kind === 'boss' || enemy.kind === 'heavy' ? .55 : 1
+    const kick = flinch * weight * (reaction?.head ? 1.5 : 1)
+    // 攻击前蓄势，落手时压低肩膀，脚底锚点保持固定。
+    const strike = motion && death === null && enemy.progress === 1 && !enemy.hit
+      ? Math.max(0, (enemy.attack - .76) / .24) - Math.max(0, 1 - enemy.attack / .13) : 0
+    body.rotation = direction * (.043 * kick + .085 * Math.sin(Math.PI * collapse)) + side * strike * .043
+    body.scale.y *= 1 + .04 * strike - .026 * kick
+    body.x = direction * (.024 * kick + collapse * .085)
+    body.y = -.02 * Math.sin(Math.PI * collapse)
+    body.tint = enemy.hit > .15 && (death ?? 0) < .05 ? 0xffdfc8 : enemy.chilled > 0 ? 0x86ddff : enemy.hastened ? 0xffc0e6 : enemy.armor ? 0xa5d9ff : enraged(enemy) ? 0xff8966 : 0xe6e7dc
   }
 }
 

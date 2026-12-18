@@ -22,11 +22,20 @@
 
 ## 按任务读取技能
 
+按改动范围组合使用。通用技能提供工具和方法，项目技能说明本游戏的规则与验收路径。运行 Playwright 命令时从仓库根目录使用项目内的脚本。
+
 | 任务 | 读取 |
 | --- | --- |
+| 调整模拟与渲染边界、输入模型、资源组织或存档架构 | [web-game-foundations](.agents/skills/web-game-foundations/SKILL.md) |
+| 编写或修改 PixiJS 8 代码 | [pixijs](.agents/skills/pixijs/SKILL.md) |
+| 设计 HUD、菜单、弹窗或触屏布局 | [game-ui-frontend](.agents/skills/game-ui-frontend/SKILL.md) |
 | 改场景、敌人显示、准星、开镜、命中区域或画布尺寸 | [outpost-pixi-rendering](skills/outpost-pixi-rendering/SKILL.md) |
 | 改波次、敌人、武器、伤害、补给、计分或结算 | [outpost-gameplay](skills/outpost-gameplay/SKILL.md) |
-| 验证浏览器里的游戏流程、输入或响应式表现 | [outpost-browser-check](skills/outpost-browser-check/SKILL.md) |
+| 调整枪感、后坐力、换弹、命中反馈或音画同步 | [outpost-game-feel](skills/outpost-game-feel/SKILL.md) |
+| 排查掉帧、长局内存增长或优化特效与移动端性能 | [outpost-performance](skills/outpost-performance/SKILL.md) |
+| 对比武器、波次难度、补给经济或无尽强化收益 | [outpost-game-balance](skills/outpost-game-balance/SKILL.md) |
+| 验证浏览器里的游戏流程、输入或响应式表现 | [outpost-browser-check](skills/outpost-browser-check/SKILL.md)、[game-playtest](.agents/skills/game-playtest/SKILL.md) |
+| 从终端自动操作浏览器、截图或收集追踪记录 | [playwright](.agents/skills/playwright/SKILL.md) |
 
 ## 验证改动
 

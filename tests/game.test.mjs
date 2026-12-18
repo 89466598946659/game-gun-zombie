@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { pump, pumpPosition, recoilAt, reloadMotion } from '../src/weapon-motion.ts'
 import { Game } from '../src/game.ts'
 import { planWave } from '../src/endless.ts'
 import { perks } from '../src/config/perks.ts'
@@ -240,6 +241,7 @@ test('霰弹枪多目标一击只记一次开火、命中与弹药回收', () =>
     { enemy: b, head: true }, { enemy: b, head: true }, { enemy: c, head: false },
     { enemy: c, head: false },
   ]), 'critical')
+  assert.deepEqual(game.pelletResults, ['critical', 'critical', 'miss', 'hit', 'hit'])
   assert.equal(game.ammo, 6)
   assert.equal(game.kills, 2)
   assert.equal(game.waveStats.shots, 1)
@@ -403,4 +405,40 @@ test('没有寒冰弹时，射失会中断碎冰弹的连续命中奖励', () =>
   game.update(.25)
   game.shoot(target)
   assert.equal(target.hp, 1)
+})
+
+test('护木在抛壳时到达后端，闭锁后复位，各武器后坐和装填能回到静止状态', () => {
+  assert.equal(pumpPosition(Infinity), 0)
+  assert.equal(pumpPosition(pump.pull), 0)
+  assert.equal(pumpPosition(pump.eject), 1)
+  assert.equal(pumpPosition(pump.lock), 0)
+  for (let i = 0; i < 4; i++) {
+    assert.ok(recoilAt(.02, i) > recoilAt(.2, i))
+    assert.equal(recoilAt(Infinity, i), 0)
+    assert.equal(reloadMotion(.4, i === 3).dip, 1)
+    for (const progress of [0, 1]) {
+      const { dip, seat } = reloadMotion(progress, i === 3)
+      assert.ok(!dip && Math.abs(seat) < .0001)
+    }
+  }
+})
+
+test('同一发霰弹依次击盾、破盾和击中身体，反馈顺序与伤害一致', () => {
+  const game = new Game(seeded(), 'endless')
+  game.plan.roster = ['shield']
+  game.startWave()
+  game.update(1)
+  game.unlocked[3] = true
+  game.equip(3)
+  game.update(.5)
+  const enemy = game.enemies[0]
+  const extra = Array.from({ length: 5 }, () => ({ enemy, head: false }))
+  assert.equal(game.shoot(enemy, false, undefined, extra), 'kill')
+  assert.deepEqual(game.pelletResults, ['shield', 'shield', 'shield', 'break', 'hit', 'kill'])
+  assert.equal(game.waveStats.hits, 1)
+  game.update(.9)
+  assert.equal(game.phase, 'shop')
+  game.choices = []
+  game.nextWave()
+  assert.deepEqual(game.pelletResults, [])
 })
