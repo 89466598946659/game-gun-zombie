@@ -1,0 +1,406 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { Game } from '../src/game.ts'
+import { planWave } from '../src/endless.ts'
+import { perks } from '../src/config/perks.ts'
+
+function seeded() {
+  let seed = 7
+  return () => (seed = seed * 16807 % 2147483647) / 2147483647
+}
+
+// 固定步长，始终瞄准最近敌人的头部。
+function clear(game) {
+  for (let i = 0; i < 6000 && game.phase === 'playing'; i++) {
+    game.update(.05)
+    const target = game.enemies.filter(e => e.death === null).sort((a, b) => b.progress - a.progress)[0]
+    if (!game.ammo) game.reload()
+    else if (target) game.shoot(target, true)
+  }
+  assert.ok(['shop', 'won'].includes(game.phase), `第 ${game.wave + 1} 波：${game.phase}`)
+}
+
+test('战役仍有 86 个敌人，五波通关，无随机强化', () => {
+  const game = new Game(seeded())
+  game.startWave()
+  for (const count of [11, 14, 17, 20, 24]) {
+    assert.equal(game.remainingEnemies, count)
+    clear(game)
+    assert.equal(game.choices.length, 0)
+    game.buy(2)
+    game.nextWave()
+  }
+  assert.equal(game.phase, 'won')
+  assert.equal(game.totals.kills, 86)
+  assert.equal(game.results.length, 5)
+})
+
+test('无尽长局保持预告一致，强化不超上限，战报滚动，累计击杀完整', () => {
+  const game = new Game(seeded(), 'endless')
+  game.startWave()
+  let kills = 0
+  for (let i = 0; i < 60; i++) {
+    kills += game.remainingEnemies
+    clear(game)
+    const plan = game.nextPlan
+    assert.equal(game.phase, 'shop')
+    assert.equal(new Set(game.choices).size, 3)
+    game.nextWave()
+    assert.equal(game.wave, i)
+    if (game.canReroll) {
+      const credits = game.credits
+      game.reroll()
+      assert.equal(game.credits, credits - 50)
+    }
+    game.choose(game.choices.find(key => perks[key][2] !== Infinity) ?? 'cover')
+    game.buy(2)
+    game.nextWave()
+    assert.equal(game.plan, plan)
+    assert.equal(game.ammo, game.weapon.capacity)
+    assert.equal(game.totals.kills, kills)
+    assert.equal(game.results.length, Math.min(i + 1, 5))
+    for (const key in perks) assert.ok(game.rank(key) <= perks[key][2])
+  }
+  assert.equal(game.wave, 60)
+})
+
+test('极高波次速度、间隔、人数、首领和事件有界', () => {
+  const random = seeded()
+  const events = new Set()
+  for (let i = 0; i < 1000; i++) {
+    const plan = planWave('endless', i, random)
+    events.add(plan.event)
+    assert.equal(plan.roster.includes('boss'), i % 5 === 4)
+    assert.ok(plan.speed <= 1.65 && plan.limit <= 14 && plan.roster.length <= 60)
+    assert.ok(plan.roster.every((_, j) => plan.gap(j + 1) > 0))
+  }
+  assert.equal(events.size, 6)
+})
+
+test('路障、手雷、持盾者和维修计价独立结算', () => {
+  const game = new Game(seeded(), 'endless')
+  game.startWave()
+  clear(game)
+  game.choose(game.choices[0])
+  game.credits = 500
+  const score = game.score
+  game.health = 45
+  game.repair()
+  game.repair()
+  game.buyItem('barrier')
+  game.buyItem('grenade')
+  assert.equal(game.credits, 500 - 30 - 45 - 80 - 60)
+  assert.equal(game.score, score)
+  game.nextWave()
+  assert.equal(game.deployBarrier(), true)
+  assert.equal(game.deployBarrier(), false)
+  for (let i = 0; i < 60; i++) game.update(.05)
+  const enemy = game.enemies.find(e => e.kind === 'shield')
+  assert.equal(game.shoot(enemy), 'shield')
+  assert.equal(enemy.hp, 2)
+  assert.equal(enemy.shield, 3)
+  assert.equal(game.grenade([enemy, enemy]), true)
+  assert.equal(game.waveStats.kills, 1)
+  assert.equal(game.waveStats.shots, 1)
+  assert.equal(game.grenade([enemy]), false)
+  for (let i = 0; i < 2000 && game.phase === 'playing'; i++) game.update(.05)
+  assert.equal(game.phase, 'lost')
+  assert.equal(game.barrier, 0)
+})
+
+test('狙击破盾不伤本体，爆头可绕盾，时停延长有上限', () => {
+  const game = new Game(seeded(), 'endless')
+  game.plan.roster = ['shield', 'shield', 'boss']
+  game.unlocked[2] = true
+  game.startWave()
+  game.ranks.time = 1
+  game.ranks.refund = 1
+  for (let i = 0; i < 150; i++) game.update(.05)
+  const [first, second, boss] = game.enemies
+  game.equip(2)
+  game.update(.25)
+  assert.equal(game.shoot(first), 'break')
+  assert.equal(first.hp, 2)
+  game.update(.6)
+  assert.equal(game.shoot(second, true), 'critical')
+  assert.equal(game.ammo, 4)
+  assert.equal(second.shield, 4)
+  game.unlocked[1] = true
+  game.equip(1)
+  game.update(.6)
+  assert.ok(game.freeze())
+  const before = boss.progress
+  for (let i = 0; i < 8; i++) {
+    game.shoot(boss, true)
+    game.update(.2)
+  }
+  assert.ok(Math.abs(game.frozen - 3.4) < 1e-6)
+  assert.equal(boss.progress, before)
+})
+
+test('最后防线每局只触发一次，路障先消耗再扣防线', () => {
+  const game = new Game(seeded(), 'endless')
+  game.ranks.revive = 1
+  game.startWave()
+  game.update(1)
+  const enemy = game.enemies[0]
+  enemy.progress = 1
+  game.health = 5
+  game.barrier = 10
+  for (const [health, barrier] of [[5, 2], [30, 0], [22, 0], [14, 0], [6, 0], [0, 0]]) {
+    enemy.attack = .99
+    game.update(.05)
+    assert.equal(game.health, health)
+    assert.equal(game.barrier, barrier)
+  }
+  assert.equal(game.phase, 'lost')
+})
+
+test('森林浓雾、探照灯和时停共用世界时间', () => {
+  const game = new Game(seeded(), 'campaign', 'forest')
+  game.startWave()
+  game.update(1)
+  const first = game.enemies[0]
+  assert.equal(game.visibility(first), 0)
+  assert.equal(game.shoot(first), 'miss')
+  assert.equal(game.illuminate(), true)
+  assert.equal(game.visibility(first), 1)
+  assert.equal(game.illuminate(), false)
+  game.freeze()
+  game.update(3)
+  assert.equal(game.light, 5)
+  game.update(5)
+  assert.equal(game.light, 0)
+  assert.equal(game.illuminate(), false)
+  game.update(10)
+  assert.equal(game.illuminate(), true)
+})
+
+test('油桶连锁引爆两只自爆者，单发只记一次命中，死亡不重复计分', () => {
+  const game = new Game(seeded(), 'campaign', 'city')
+  game.plan.roster = ['bomber', 'bomber', 'walker']
+  game.startWave()
+  for (let i = 0; i < 160; i++) game.update(.05)
+  for (const e of [...game.barrels, ...game.enemies]) Object.assign(e, { lane: 0, progress: .5 })
+  assert.equal(game.shoot(undefined, false, game.barrels[0]), 'barrel')
+  assert.equal(game.blastCount, 5)
+  assert.equal(game.waveStats.hits, 1)
+  assert.equal(game.kills, 3)
+  assert.equal(game.credits, 50)
+  assert.equal(game.score, 65)
+  assert.equal(game.remainingEnemies, 0)
+  game.update(.25)
+  assert.equal(game.shoot(undefined, false, game.barrels[0]), 'miss')
+  game.update(.5)
+  assert.equal(game.phase, 'shop')
+  game.nextWave()
+  assert.equal(game.barrels.filter(b => !b.spent).length, 3)
+})
+
+test('抵达围栏的自爆者只攻击一次，不奖励玩家，也不阻塞过波', () => {
+  const game = new Game(seeded(), 'campaign', 'forest')
+  game.plan.roster = ['bomber']
+  game.startWave()
+  for (let i = 0; i < 400; i++) game.update(.05)
+  assert.equal(game.phase, 'shop')
+  assert.equal(game.health, 75)
+  assert.equal(game.blastCount, 1)
+  assert.equal(game.kills, 0)
+  assert.equal(game.score, 0)
+  assert.equal(game.livingEnemies, 0)
+  assert.equal(game.remainingEnemies, 0)
+})
+
+test('新地图战役与无尽都保留首领，城市加量不突破上限', () => {
+  for (const mode of ['campaign', 'endless']) {
+    for (let i = 0; i < (mode === 'campaign' ? 5 : 100); i++) {
+      const forest = planWave(mode, i, seeded(), 'forest')
+      const city = planWave(mode, i, seeded(), 'city')
+      for (const { roster } of [forest, city]) {
+        assert.ok(roster.includes('bomber'))
+        assert.equal(roster.filter(kind => kind === 'boss').length, Number(i % 5 === 4))
+      }
+      assert.ok(city.roster.length >= forest.roster.length && city.roster.length <= 60)
+    }
+  }
+})
+
+test('霰弹枪多目标一击只记一次开火、命中与弹药回收', () => {
+  const game = new Game(seeded(), 'endless')
+  game.plan.roster = ['walker', 'walker', 'heavy']
+  game.unlocked[3] = true
+  game.equip(3)
+  game.ranks.refund = 1
+  game.startWave()
+  for (let i = 0; i < 160; i++) game.update(.05)
+  const [a, b, c] = game.enemies
+  c.progress = 1
+  c.attack = .7
+  assert.equal(game.shoot(a, true, undefined, [
+    { enemy: b, head: true }, { enemy: b, head: true }, { enemy: c, head: false },
+    { enemy: c, head: false },
+  ]), 'critical')
+  assert.equal(game.ammo, 6)
+  assert.equal(game.kills, 2)
+  assert.equal(game.waveStats.shots, 1)
+  assert.equal(game.waveStats.hits, 1)
+  assert.equal(c.hp, 3)
+  assert.equal(c.progress, .91)
+  assert.equal(c.attack, 0)
+  assert.equal(game.shoot(), 'blocked')
+  game.update(.85)
+  assert.equal(game.shoot(), 'miss')
+  assert.equal(game.ammo, 5)
+  assert.equal(game.waveStats.hits, 1)
+})
+
+test('监工在波次生成时抽取能力，三种能力分别影响伤害、同伴和蓄力', () => {
+  assert.equal(planWave('campaign', 3, seeded()).ability, undefined)
+  for (const [i, ability] of ['armor', 'rally', 'assault'].entries()) {
+    const game = new Game(seeded())
+    game.plan = planWave('campaign', 4, () => i / 3)
+    assert.equal(game.plan.ability, ability)
+    game.plan.roster = ['boss', 'walker']
+    game.startWave()
+    for (let n = 0; n < 80; n++) game.update(.05)
+    const [boss, ally] = game.enemies
+    boss.progress = .4
+    ally.lane = boss.lane
+    ally.progress = .4
+    game.shoot(boss, true)
+    assert.equal(boss.hp, i === 0 ? 60 : 58)
+    assert.equal(boss.armor, i === 0 ? 10 : 0)
+    game.update(.1)
+    assert.ok(Math.abs(ally.progress - .4 - .0062 * (i === 1 ? 1.35 : 1)) < 1e-8)
+    boss.progress = 1
+    game.update(.5)
+    assert.ok(Math.abs(boss.attack - (i === 2 ? .3 : .2)) < 1e-8)
+    game.freeze()
+    const before = boss.attack
+    game.update(.5)
+    assert.equal(boss.attack, before)
+  }
+})
+
+test('医院每轮停电可启用一次备用电源，时停冻结供电计时', () => {
+  const game = new Game(seeded(), 'campaign', 'hospital')
+  game.startWave()
+  assert.equal(game.illuminate(), false)
+  for (let i = 0; i < 161; i++) game.update(.05)
+  assert.equal(game.blackout, true)
+  assert.ok(game.visibility(game.enemies[0]) < 1)
+  assert.ok(game.illuminate())
+  assert.equal(game.blackout, false)
+  assert.equal(game.illuminate(), false)
+  const before = game.light
+  game.freeze()
+  game.update(3)
+  assert.equal(game.light, before)
+  for (let i = 0; i < 240; i++) game.update(.05)
+  assert.ok(game.blackout)
+  assert.ok(game.illuminate())
+})
+
+test('尖叫者加速附近同伴，击退后立即解除，不叠加', () => {
+  const game = new Game(seeded(), 'campaign', 'hospital')
+  game.plan.roster = ['screamer', 'screamer', 'walker']
+  game.startWave()
+  for (let i = 0; i < 140; i++) game.update(.05)
+  const [a, b, target] = game.enemies
+  for (const enemy of game.enemies) Object.assign(enemy, { progress: .35, lane: 0 })
+  game.update(.1)
+  assert.ok(Math.abs(target.progress - .35 - .0052 * 1.45) < 1e-8)
+  game.inventory.grenade = 1
+  game.grenade([a, b])
+  const before = target.progress
+  game.update(.1)
+  assert.equal(target.hastened, false)
+  assert.ok(Math.abs(target.progress - before - .0052) < 1e-8)
+})
+
+test('喷吐者停在远处，死亡后在途酸液仍受时停控制，命中后才结算', () => {
+  const game = new Game(seeded(), 'campaign', 'lab')
+  game.plan.roster = ['spitter']
+  game.startWave()
+  for (let i = 0; i < 300 && !game.acid.length; i++) game.update(.05)
+  const enemy = game.enemies[0]
+  assert.equal(enemy.progress, .38)
+  assert.equal(game.attackers, 0)
+  assert.equal(game.acid.length, 1)
+  game.freeze()
+  game.inventory.grenade = 1
+  game.grenade([enemy])
+  game.update(3)
+  assert.equal(game.phase, 'playing')
+  assert.equal(game.health, 100)
+  game.update(.75)
+  assert.equal(game.health, 91)
+  assert.equal(game.phase, 'shop')
+})
+
+test('培养舱提前预警，从两侧释放预告中的敌人，首领和人数保持正确', () => {
+  for (const mode of ['campaign', 'endless']) {
+    for (let i = 0; i < (mode === 'campaign' ? 5 : 100); i++) {
+      const plan = planWave(mode, i, seeded(), 'lab')
+      assert.deepEqual(plan.roster.slice(plan.rush, plan.rush + 2), ['screamer', 'spitter'])
+      assert.equal(plan.roster.includes('boss'), i % 5 === 4)
+      assert.ok(plan.roster.length <= 60)
+    }
+  }
+  const game = new Game(seeded(), 'campaign', 'lab')
+  game.startWave()
+  for (let i = 0; i < 400 && !game.podWarning; i++) game.update(.05)
+  assert.ok(game.podWarning)
+  assert.equal(game.warningSeconds, 2)
+  game.freeze()
+  game.update(3)
+  assert.equal(game.warningSeconds, 2)
+  for (let i = 0; i < 50; i++) game.update(.05)
+  const [a, b] = game.enemies.slice(game.plan.rush)
+  assert.ok(a.lane < -.7 && b.lane > .7 && a.progress >= .27 && b.progress >= .27)
+  assert.equal(game.remainingEnemies, game.plan.roster.length)
+})
+
+test('三组无尽强化分别支持冰冻追击、全枪装填和溢出防御', () => {
+  const game = new Game(seeded(), 'endless')
+  Object.assign(game.ranks, { ice: 1, shatter: 1, magazine: 1, reserves: 1, salvage: 1, medic: 1 })
+  game.plan.roster = ['heavy', 'heavy', 'runner', 'runner', 'runner']
+  game.startWave()
+  for (let i = 0; i < 260; i++) game.update(.05)
+  const [a, b] = game.enemies
+  game.shoot(a)
+  game.update(.25)
+  game.shoot(b)
+  game.update(.25)
+  game.shoot(a)
+  assert.equal(a.hp, 2)
+  game.magazines[1] = 0
+  game.reload()
+  game.freeze()
+  assert.equal(game.reloading, 0)
+  assert.equal(game.magazines[1], game.capacity(1))
+  assert.equal(game.ammo, game.capacity(0))
+  game.health = 98
+  game.inventory.grenade = 1
+  game.grenade(game.enemies)
+  assert.equal(game.health, 100)
+  assert.equal(game.barrier, 2)
+})
+
+test('没有寒冰弹时，射失会中断碎冰弹的连续命中奖励', () => {
+  const game = new Game(seeded(), 'endless')
+  game.ranks.shatter = 1
+  game.plan.roster = ['heavy']
+  game.startWave()
+  game.update(1)
+  const [target] = game.enemies
+  game.shoot(target)
+  game.update(.25)
+  game.shoot()
+  game.update(.25)
+  game.shoot(target)
+  assert.equal(target.hp, 3)
+  game.update(.25)
+  game.shoot(target)
+  assert.equal(target.hp, 1)
+})

@@ -1,13 +1,15 @@
 import { Assets, FillGradient, Graphics, Sprite, type Texture } from 'pixi.js'
-import carbine from '../assets/carbine.webp'
-import burst from '../assets/burst.webp'
-import marksman from '../assets/marksman.webp'
+import shotgun from '../assets/images/shotgun.webp'
+import carbine from '../assets/images/carbine.webp'
+import burst from '../assets/images/burst.webp'
+import marksman from '../assets/images/marksman.webp'
 
 // x 和 y 是枪口在图片中的相对位置。顺序与 config/weapons.ts 一致。
 const designs = [
   { url: carbine, x: 0.115, y: 0.16 },
   { url: burst, x: 0.25, y: 0.26 },
   { url: marksman, x: 0.03, y: 0.08 },
+  { url: shotgun, x: .088, y: .128 },
 ]
 
 export const weaponImages = designs.map(design => design.url)

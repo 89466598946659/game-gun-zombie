@@ -46,7 +46,7 @@ h1 { margin: 0; font-size: clamp(42px, 8vw, 104px); letter-spacing: -.07em; line
 .primary { background: var(--accent); border: 1px solid transparent; color: #171710; font-weight: 850; padding: 10px 13px 10px 17px; min-height: 46px; min-width: 157px; text-align: left; }
 .primary:hover { background: #ffd69b; }
 .primary span { float: right; margin-left: 16px; }
-#warning { position: absolute; bottom: 16%; left: 50%; transform: translateX(-50%); margin: 0; padding: 4px 12px; color: #ffad87; background: #381710dd; border-left: 3px solid #f88151; pointer-events: none; font-size: 13px; }
+#warning { white-space: nowrap; position: absolute; bottom: 16%; left: 50%; transform: translateX(-50%); margin: 0; padding: 4px 12px; color: #ffad87; background: #381710dd; border-left: 3px solid #f88151; pointer-events: none; font-size: 13px; }
 /* 波次之间的补给界面 */
 .shopping { padding: 18px clamp(16px, 5vw, 60px); background: linear-gradient(90deg, #0b0e0bfa, #10160fee 52%, #10160f55); }
 .shopping .panel { width: 570px; }
@@ -170,7 +170,7 @@ body { background: radial-gradient(ellipse at top, #262923, #0d100f 72%); min-he
 [data-phase=ready] .viewport { margin-top: 16px; height: clamp(440px, calc(100svh - 152px), 736px); }
 [data-phase=ready] .layer {
   background: linear-gradient(90deg,#060a0ec9,transparent 66%), linear-gradient(0deg,#090d1080,transparent 40%),
-    url('../assets/cover.webp') 74% 30% / cover;
+    url('../assets/images/cover.webp') 74% 30% / cover;
 }
 [data-phase=ready] .panel { padding-block: 14px; }
 [data-phase=ready] h1 { font-size: clamp(56px, 8vw, 116px); letter-spacing: -.05em; text-shadow: 0 4px 18px #0007; }
@@ -249,7 +249,7 @@ body { background: radial-gradient(ellipse at top, #262923, #0d100f 72%); min-he
   .metric p { font-size: 11px; letter-spacing: 0; }
   .viewport { height: clamp(385px,calc(100svh - 216px),700px); }
   [data-phase=ready] .viewport { height: clamp(458px,calc(100svh - 128px),760px); margin-top: 10px; }
-  [data-phase=ready] .layer { background: linear-gradient(0deg,#080d0f 3%,#080d0fc9 40%,transparent 76%), url('../assets/cover.webp') 84% top / auto 73% no-repeat, #080d0f; }
+  [data-phase=ready] .layer { background: linear-gradient(0deg,#080d0f 3%,#080d0fc9 40%,transparent 76%), url('../assets/images/cover.webp') 84% top / auto 73% no-repeat, #080d0f; }
   [data-phase=ready] .panel { margin: auto 0 0; width: 100%; padding-bottom: 4px; }
   [data-phase=ready] .panel-copy { margin: 10px 0 14px; }
   #deploy { width: 100%; }
@@ -295,3 +295,69 @@ body { background: radial-gradient(ellipse at top, #262923, #0d100f 72%); min-he
   font: 12px/1.55 var(--mono); pointer-events: none;
 }
 #preferences #show-diagnostics { width: 18px; height: 18px; }
+
+#endless { margin-left: 9px; min-height: 56px; width: 196px; font-size: 18px; color: #baf2eb; background: #12302ced; border-color: #7db8ae; }
+#endless:hover { background: #224740; }
+#gear { position: absolute; bottom: 14px; left: 14px; display: flex; gap: 6px; }
+#gear button { min-height: 40px; background: #131a18e8; color: #fceacb; }
+#gear button:disabled { opacity: .8; color: #adb6ac; }
+#grenade[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+.perks button { min-height: 154px; align-content: start; font-size: 19px; gap: 14px; border-top: 3px solid var(--accent); }
+.perks span { font-size: 13px; color: #d1d9cc; font-weight: 400; line-height: 1.6; }
+@media (max-width: 730px) {
+  #deploy, #endless { width: 47%; min-width: 0; font-size: 15px; padding-inline: 10px; }
+  #gear { flex-direction: column; bottom: 10px; left: 8px; }
+  #gear button { font-size: 11px; padding: 4px 6px; }
+  .touch { gap: 4px; right: 6px; bottom: 10px; }
+  .touch button { padding-inline: 6px; min-height: 40px; }
+  .perks { grid-template-columns: 1fr; }
+  .perks button { min-height: 0; gap: 3px; font-size: 15px; }
+  .perks span { font-size: 12px; }
+  .location { letter-spacing: 0; font-size: 10px; }
+}
+@media (max-height: 520px) { #endless { min-height: 42px; } }
+#deploy, #endless { vertical-align: middle; }
+@media (max-width: 460px) {
+  #health-unit { font-size: 10px; white-space: nowrap; }
+  #health { font-size: 19px; }
+  .personal { gap: 7px; }
+  .perks button { border-top-width: 2px; }
+}
+
+/* 战役路线和无尽部署共用地图选择器 */
+#route { color: #f4efe4; background: #111714; border: 1px solid #6b634c; width: min(1160px,94vw); padding: clamp(16px,3vw,34px); }
+#route::backdrop { background: #070a09cf; backdrop-filter: blur(6px); }
+#route form { float: right; }
+#route h2 { margin: 16px 0 5px; font-size: clamp(22px,3vw,34px); }
+#route-note { color: #b9c1b6; margin: 0 0 22px; font-size: 13px; }
+#maps { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 12px; }
+.map-card { color: inherit; background: #1b231f; padding: 0 0 18px; border: 1px solid #546054; text-align: left; display: grid; align-content: start; gap: 7px; }
+.map-card img { width: 100%; aspect-ratio: 1.55; object-fit: cover; margin-bottom: 8px; }
+.map-card :is(small,strong,span) { margin-inline: 14px; }
+.map-card strong { font-size: 21px; }
+.map-card small { color: var(--accent); font: bold 12px var(--mono); }
+.map-card span { font-size: 12px; line-height: 1.7; color: #c9cfc6; }
+.map-card:disabled { opacity: .7; }
+.map-card:disabled img { filter: grayscale(.84) brightness(.65); }
+.map-card:not(:disabled):hover { border-color: var(--accent); background: #2c352c; }
+#lamp { position: absolute; top: 63px; left: 16px; min-height: 40px; color: #ffdc92; background: #292316f5; border-color: #bfa467; }
+#lamp:disabled { opacity: .85; }
+#lamp.lit { color: #211d12; background: #ffe6a1; }
+.onward { margin-block: 6px; }
+@media (min-width: 681px) and (max-width: 940px) {
+  #maps { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .map-card img { aspect-ratio: 2.2; }
+}
+@media (max-width: 680px) {
+  #maps { grid-template-columns: 1fr; gap: 8px; }
+  .map-card { grid-template-columns: 31% 1fr; padding: 0; gap: 4px; align-items: center; }
+  .map-card img { grid-row: 1 / 4; height: 100%; min-height: 88px; margin: 0; }
+  .map-card :is(small,strong,span) { margin-inline: 7px; }
+  .map-card small { margin-top: 9px; }
+  .map-card span { margin-bottom: 9px; }
+  .map-card strong { font-size: 17px; }
+  #intro { font-size: 15px; }
+}
+@media (min-width: 681px) {
+  .shop:not(.perks) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

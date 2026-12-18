@@ -1,6 +1,6 @@
 // 声音混合。有录音时播放录音，没有时全部用合成音。
 // 信号路径：音乐 / 环境 / 战斗 -> 压缩器 -> 总音量。界面音效直接进入总音量。
-import { weapons } from './config/weapons'
+import { shotgunIndex, weapons } from './config/weapons'
 import type { Game } from './game'
 import { loopPadding, Samples } from './samples'
 
@@ -9,17 +9,23 @@ const shotProfiles = [
   { sample: 'shot-carbine', gain: 0.36, crack: 2400, level: 0.48, weight: 118, tail: 0.21 },
   { sample: 'shot-burst', gain: 0.7, crack: 3150, level: 0.42, weight: 145, tail: 0.16 },
   { sample: 'shot-marksman', gain: 0.42, crack: 1750, level: 0.62, weight: 82, tail: 0.29 },
+  { sample: 'shot-marksman', gain: .43, crack: 1340, level: .65, weight: 74, tail: .38 },
 ]
 // 播放速率低于 1 时音调变低，让大型敌人听起来更沉重。
+// TODO: 用独立录音替换两种室内敌人复用的低吼，保留现有合成声作为加载失败时的备用音。
 const groans = {
+  screamer: { sample: 'groan-runner', rate: 1.6 },
+  spitter: { sample: 'groan-heavy', rate: .88 },
+  bomber: { sample: 'groan-heavy', rate: 1.23 },
+  shield: { sample: 'groan-walker', rate: .8 },
   walker: { sample: 'groan-walker', rate: 0.92 },
   runner: { sample: 'groan-runner', rate: 1.04 },
   heavy: { sample: 'groan-heavy', rate: 0.76 },
   boss: { sample: 'groan-heavy', rate: 0.6 },
 }
-const stepRates = { walker: 0.95, runner: 1.12, heavy: 0.75, boss: 0.65 }
+const stepRates = { screamer: 1.1, spitter: .92, bomber: 1.05, shield: .86, walker: 0.95, runner: 1.12, heavy: 0.75, boss: 0.65 }
 
-type Cue = 'click' | 'alarm' | 'freeze' | 'hit' | 'headshot' | 'reload' | 'empty' | 'loaded' | 'start' | 'breach'
+type Cue = 'metal' | 'blast' | 'click' | 'alarm' | 'freeze' | 'hit' | 'headshot' | 'reload' | 'empty' | 'loaded' | 'start' | 'breach'
 
 export type Channel = 'music' | 'ambience' | 'combat'
 // 界面音效不经过场景输出，暂停和补给时按钮仍有声音。
@@ -57,6 +63,7 @@ export class GameAudio {
   private nextStep = 0
   private nextGroan = 1
   private nextBeat = 0
+  private windGain?: GainNode
   private wind?: AudioBufferSourceNode
   private rain?: AudioBufferSourceNode
   private rainGain?: GainNode
@@ -128,10 +135,12 @@ export class GameAudio {
     this.output.connect(this.master!)
     this.startMusic(context)
     if (this.currentScene === 'cover') return
+    this.windGain = context.createGain()
+    this.windGain.connect(this.buses!.ambience)
     const windSample = this.samples.pick('wind-loop')
     this.wind = windSample
-      ? this.loop(context, windSample.buffer, 0.2)
-      : this.loop(context, this.noise!, 0.055, 'lowpass', 430)
+      ? this.loop(context, windSample.buffer, 0.2, undefined, 0, this.windGain)
+      : this.loop(context, this.noise!, 0.055, 'lowpass', 430, this.windGain)
 
     this.rainGain = context.createGain()
     this.rainGain.gain.value = 0
@@ -188,10 +197,11 @@ export class GameAudio {
     if (!context || this.muted) return
     const now = context.currentTime
     if (this.wind) this.wind.playbackRate.value = 0.95 + 0.1 * Math.sin(now * 0.6)
-    const rain = game.wave === 4 ? 0.052 : game.wave === 3 ? 0.032 : 0
+    if (this.windGain) this.windGain.gain.value = game.plan.indoor ? 0 : 1
+    const rain = game.plan.indoor ? 0 : game.plan.weather === 4 ? 0.052 : game.plan.weather === 3 ? 0.032 : 0
     if (this.rainGain) this.rainGain.gain.value = rain
     if (game.elapsed < this.lastTime) this.note = this.nextNote = 0
-    if (game.wave === 4 && game.elapsed % 9 >= 4.38 && this.lastTime % 9 < 4.38) {
+    if (!game.plan.indoor && game.plan.weather === 4 && game.elapsed % 9 >= 4.38 && this.lastTime % 9 < 4.38) {
       if (!this.sample(context, 'thunder', 0.6, 0.9 + Math.random() * 0.2, 'ambience')) {
         this.noiseBurst(context, now, 0.94, 'lowpass', 315, 60, 0.4, 'ambience')
         this.tone(context, now, 73, 32, 1.45, 0.11, 'sine', 'ambience')
@@ -203,7 +213,7 @@ export class GameAudio {
     if (this.music) {
       this.musicGain!.gain.setTargetAtTime(urgent ? 0.3 : 0.22, now, 0.6)
     } else if (this.nextNote <= 0) {
-      this.nextNote = urgent ? 0.38 : 0.77 - game.wave * 0.06
+      this.nextNote = urgent ? 0.38 : 0.77 - game.plan.weather * 0.06
       const pitch = [73.42, 110, 146.83, 110, 69.3, 110, 130.81, 98][this.note % 8]
       this.tone(context, now, pitch, pitch * 0.99, 1.15, urgent ? 0.048 : 0.029, 'sine', 'music')
       if (this.note % 4 === 0) this.tone(context, now, pitch * 2, pitch * 2.01, 2.4, 0.019, 'triangle', 'music')
@@ -291,7 +301,13 @@ export class GameAudio {
     if (!context) return
     const profile = shotProfiles[weaponIndex]
     const now = context.currentTime
-    if (this.sample(context, profile.sample, profile.gain, 0.97 + Math.random() * 0.06)) return
+    if (weaponIndex === shotgunIndex) {
+      this.noiseBurst(context, now, .26, 'lowpass', 2200, 120, .44)
+      this.tone(context, now, 112, 36, .23, .3, 'sine')
+      for (const delay of [.39, .54]) this.noiseBurst(context, now + delay, .1, 'bandpass', 1550, 480, .2)
+    }
+    const rate = weaponIndex === shotgunIndex ? .79 : .97
+    if (this.sample(context, profile.sample, profile.gain, rate + Math.random() * .06)) return
     const variation = 0.91 + Math.random() * 0.18
 
     const ring = 2600 + Math.random() * 840
@@ -310,6 +326,16 @@ export class GameAudio {
     const context = this.audioContext()
     if (!context) return
     const now = context.currentTime
+    if (cue === 'metal') {
+      this.tone(context, now, 1450, 920, .16, .1, 'triangle')
+      this.noiseBurst(context, now, .09, 'bandpass', 3800, 800, .22)
+      return
+    }
+    if (cue === 'blast') {
+      this.tone(context, now, 145, 32, .5, .35, 'sine')
+      this.noiseBurst(context, now, .72, 'lowpass', 1700, 80, .48)
+      return
+    }
     if (cue === 'freeze') {
       this.tone(context, now, 870, 160, 0.6, 0.07, 'sine')
       this.noiseBurst(context, now, 0.48, 'bandpass', 3200, 180, 0.14)

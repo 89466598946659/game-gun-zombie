@@ -2,9 +2,12 @@
 import './style.css'
 import { monitor } from './monitor'
 import { configure } from './preferences'
-import { weaponImages } from './weapon-art'
-import { drawCollection, reportCard, saveWave } from './report'
-import { Game, conditions, accuracy, medals, enemyTypes, enraged, waveNames, repairAmount, freezeDuration, repairCost, totalWaves, upgrades, weapons, type Phase } from './game'
+import { drawSupplies, buildSummary } from './shop'
+import { abilities, type Mode } from './endless'
+import { maps, type MapId } from './config/maps'
+import { backgrounds } from './map-art'
+import { clearedMaps, drawCollection, reportCard, saveWave, bestWave } from './report'
+import { Game, conditions, medals, enraged, freezeDuration, weapons, type Phase } from './game'
 import { Renderer } from './render'
 import { GameAudio } from './audio'
 
@@ -93,6 +96,15 @@ function mountGame(renderer: Renderer) {
   const recordKey = 'outpost-07.high-score'
 
   // 面板会直接替换封面内容，先保留封面节点，返回首页时再放回去。
+  const endlessButton = element('endless')
+  const route = element<HTMLDialogElement>('route')
+  const lamp = element<HTMLButtonElement>('lamp')
+  let heardBlasts = 0
+  const grenade = element<HTMLButtonElement>('grenade')
+  const barrier = element<HTMLButtonElement>('barrier')
+  let armed = false
+  let explosion: { x: number; y: number; age: number } | undefined
+  element('home-wave').textContent = String(bestWave)
   const cover = [...panel.childNodes]
   let game = new Game()
   let shownPhase: Phase = game.phase
@@ -149,9 +161,12 @@ function mountGame(renderer: Renderer) {
         setText(streak, game.streak)
       }
       healthNumber.classList.toggle('critical', game.health <= 30)
-      setText(phaseLabel, lastRush ? '警报 · 尸潮来袭' : `${waveNames[game.wave]} · ${conditions[game.wave]}`)
+      setText(phaseLabel, lastRush ? '警报 · 尸潮来袭' : `${game.plan.name} · ${conditions[game.plan.weather]}`)
     }
-    if (!objective.hidden) {
+    if (game.endless) {
+      setText(objective, game.plan.description)
+      objective.classList.remove('met')
+    } else if (!objective.hidden) {
       const { met, status } = game.challenge
       setText(objective, `${met ? '◆' : '◇'} ${medals[game.wave].goal} · ${status}`)
       objective.classList.toggle('met', met)
@@ -161,10 +176,12 @@ function mountGame(renderer: Renderer) {
     const boss = game.boss
     setHidden(bossPanel, game.phase !== 'playing' || !boss)
     if (boss) {
-      if (bossHealth.max !== enemyTypes.boss.hp) bossHealth.max = enemyTypes.boss.hp
+      if (bossHealth.max !== boss.maxHp) bossHealth.max = boss.maxHp
       if (bossHealth.value !== boss.hp) bossHealth.value = boss.hp
       bossPanel.classList.toggle('rage', enraged(boss))
-      setText(bossLabel, `矿场监工${enraged(boss) ? ' · 狂暴' : ''}   ${boss.hp} / ${bossHealth.max}`)
+      const prefix = game.plan.ability ? abilities[game.plan.ability].name : '矿场'
+      const armor = boss.armor ? ` · 甲 ${boss.armor}` : ''
+      setText(bossLabel, `${prefix}监工${armor}${enraged(boss) ? ' · 狂暴' : ''}   ${boss.hp} / ${bossHealth.max}`)
     }
     const disabled = !game.freezeReady || !game.livingEnemies
     if (freezeButton.disabled !== disabled) freezeButton.disabled = disabled
@@ -173,6 +190,15 @@ function mountGame(renderer: Renderer) {
     setHidden(warning, game.phase !== 'playing' || !attackers)
     if (attackers) setText(warning, `围栏受袭 ×${attackers}`)
     setHidden(cycle, !game.unlocked.includes(true, 1))
+    setHidden(element('gear'), !game.endless || game.phase !== 'playing')
+    setText(grenade, armed ? '取消投掷' : `G 手雷 ×${game.inventory.grenade}`)
+    grenade.setAttribute('aria-pressed', String(armed))
+    grenade.disabled = !game.inventory.grenade
+    setText(barrier, `B 路障 ×${game.inventory.barrier}${game.barrier ? ' · 耐久 ' + game.barrier : ''}`)
+    barrier.disabled = !game.inventory.barrier
+    setText(element('limit'), game.endless ? ' / ∞' : ' / 05')
+    setText(element('health-unit'), game.endless ? '/' + game.maxHealth : '%')
+    healthBar.max = game.maxHealth
     setText(healthNumber, game.health)
     if (healthBar.value !== game.health) healthBar.value = game.health
     setText(weaponName, game.weapon.name)
@@ -183,8 +209,9 @@ function mountGame(renderer: Renderer) {
     setHidden(reloadBar, game.reloading === 0)
     setText(ammoNote, game.reloading > 0 ? '换弹中' : low ? '弹量低' : scope ? `${game.weapon.scopeZoom}× 开镜` : '弹匣')
     setText(credits, game.credits)
-    setText(record, best)
-    segments.forEach((segment, index) => segment.classList.toggle('done', index <= game.wave))
+    setText(element('record-label'), game.endless ? '最高波次' : '最高分')
+    setText(record, game.endless ? bestWave : best)
+    segments.forEach((segment, index) => segment.classList.toggle('done', index <= game.plan.stage))
   }
 
   function syncFreeze() {
@@ -199,13 +226,24 @@ function mountGame(renderer: Renderer) {
   function updateHud() {
     if (game.phase !== 'playing') return
     if (hudDirty || game.attackers !== lastAttackers || (game.rushUntil > game.elapsed) !== lastRush) syncHud()
+    if (game.plan.indoor) {
+      const status = game.map === 'hospital'
+        ? game.blackout ? '停电 · 启动备用电源' : game.light ? '备用供电中' : `停电倒计时 ${Math.ceil(8 - game.elapsed % 12)}s`
+        : game.podWarning ? (game.warningSeconds ? `培养舱破裂 · ${game.warningSeconds}s` : '培养舱即将开启') : game.rushUntil > game.elapsed ? '培养舱已破裂' : '实验区封锁'
+      setText(phaseLabel, status)
+      const charging = game.chargingSpitters
+      const acid = game.acid.length ? `酸液来袭 ×${game.acid.length}` : charging ? `喷吐蓄力 ×${charging}` : ''
+      const melee = game.attackers
+      setHidden(warning, !acid && !melee)
+      if (acid || melee) setText(warning, [acid, melee ? `围栏受袭 ×${melee}` : ''].filter(Boolean).join(' · '))
+    }
     if (Math.ceil(game.frozen * 10) !== lastTenth) syncFreeze()
     if (game.streak >= 2 && chain.value !== game.streakFraction) chain.value = game.streakFraction
     if (game.reloading) reloadBar.value = 1 - game.reloading / game.weapon.reload
   }
 
   function updateRecord() {
-    if (game.score <= best) return
+    if (game.endless || game.score <= best) return
     best = game.score
     try {
       localStorage.setItem(recordKey, String(best))
@@ -221,9 +259,40 @@ function mountGame(renderer: Renderer) {
   }
 
   // 从封面或结算界面开始新的一局。
-  function start() {
-    previousBest = best
-    game = new Game()
+  function chooseMap(mode: Mode) {
+    setText(element('route-title'), mode === 'campaign' ? '五波战役 · 选择地图' : '无尽生存 · 选择地图')
+    setText(element('route-note'), mode === 'campaign' ? '选择哨站开始防守，通关后解锁下一张地图。' : '在已解锁的地图挑战最高波次。新地图由战役解锁。')
+    const list = element('maps')
+    list.replaceChildren()
+    maps.forEach((map, i) => {
+      const locked = i > clearedMaps()
+      const card = makeButton('', () => {
+        route.close()
+        start(mode, map.id)
+      }, 'map-card')
+      card.disabled = locked
+      card.dataset.map = map.id
+      const image = document.createElement('img')
+      image.src = backgrounds[map.id]
+      image.alt = ''
+      const status = document.createElement('small')
+      status.textContent = `0${i + 1}　/　${locked ? '未解锁' : i < clearedMaps() ? '已通关' : '可部署'}`
+      const title = document.createElement('strong')
+      title.textContent = map.name
+      const hint = document.createElement('span')
+      hint.textContent = locked ? `通关「${maps[i - 1].name}」后解锁` : map.rule
+      card.append(image, status, title, hint)
+      list.append(card)
+    })
+    route.showModal()
+    route.scrollTop = 0
+  }
+
+  function start(mode: Mode = game.mode, map: MapId = game.map) {
+    if (maps.findIndex(entry => entry.id === map) > clearedMaps()) return
+    heardBlasts = 0
+    previousBest = mode === 'endless' ? bestWave : best
+    game = new Game(Math.random, mode, map)
     aim = renderer.center()
     game.startWave()
     audio.restartMusic()
@@ -235,6 +304,7 @@ function mountGame(renderer: Renderer) {
     game = new Game()
     aim = renderer.center()
     panel.replaceChildren(...cover)
+    element('home-wave').textContent = String(bestWave)
     element('home-best').textContent = String(best)
     drawCollection(element('career-title'), element('collection'))
     audio.restartMusic()
@@ -279,74 +349,16 @@ function mountGame(renderer: Renderer) {
     return button
   }
 
-  function waveReport() {
-    const { kills, bestStreak, damage } = game.waveStats
-    const rate = accuracy(game.waveStats)
-    return `击退 ${kills} · 命中率 ${rate}% · 最高 ${bestStreak} 连杀 · 防线损失 ${damage}%`
-  }
-
   function drawShop() {
-    const next = drawPanel('补给时间', `第 ${game.wave + 1} / ${totalWaves} 波 · ${waveReport()}`, '开始下一波', () => {
+    drawSupplies(game, drawPanel, makeButton, homeButton, () => {
+      syncHud()
+      if (panel.querySelector('.perks')) overlay.scrollTop = 0
+      drawShop()
+    }, () => {
       game.nextWave()
       audio.play('start')
       refreshPhase()
     })
-    const preview = document.createElement('div')
-    preview.className = 'forecast'
-    const roster = game.nextRoster
-    const runners = roster.filter(kind => kind === 'runner').length
-    const heavies = roster.filter(kind => kind === 'heavy').length
-    const walkers = roster.filter(kind => kind === 'walker').length
-    const boss = roster.includes('boss') ? ' / 监工 1（半血狂暴）' : ''
-    preview.textContent = `下波 · ${waveNames[game.wave + 1]} ${roster.length} 只 · 普通 ${walkers} / 奔跑 ${runners} / 重型 ${heavies}${boss}`
-    const balance = document.createElement('strong')
-    balance.textContent = `${game.credits} 补给点`
-    preview.append(balance)
-    const options = document.createElement('div')
-    options.className = 'shop'
-    function offer(name: string, detail: string, price: number | string, action: () => void) {
-      const button = makeButton(name, () => {
-        action()
-        drawShop()
-        syncHud()
-      }, 'small-button')
-      button.disabled = typeof price === 'number' ? game.credits < price : price !== '装备'
-      const note = document.createElement('small')
-      note.textContent = typeof price === 'number' ? `${price} 补给点` : price
-      const description = document.createElement('span')
-      description.className = 'shop-detail'
-      description.textContent = detail
-      button.append(description, note)
-      options.append(button)
-      return button
-    }
-    for (const [index, weapon] of weapons.entries()) {
-      const price = game.weaponIndex === index ? '已装备' : game.unlocked[index] ? '装备' : weapon.price
-      const card = offer(weapon.name, `放大 ${weapon.scopeZoom} 倍 · ${weapon.capacity} 发`, price, () => game.buy(index))
-      const image = document.createElement('img')
-      image.src = weaponImages[index]
-      image.alt = ''
-      card.prepend(image)
-      card.classList.toggle('equipped', index === game.weaponIndex)
-    }
-    offer('修复防线', `完整度 ${game.health}% → ${Math.min(100, game.health + repairAmount)}%`,
-      game.health === 100 ? '已完好' : repairCost, () => game.repair())
-    for (const key of ['armor', 'obstacle'] as const) {
-      const { name, prices, step } = upgrades[key]
-      const level = game.levels[key]
-      const effect = key === 'armor' ? '减伤' : '近处减速'
-      const change = level < prices.length ? ` → ${(level + 1) * step}%` : ''
-      offer(`${name} · ${level} 级`, `${effect} ${level * step}%${change}`,
-        prices[level] ?? '已满级', () => game.upgrade(key))
-    }
-    const award = document.createElement('div')
-    award.className = 'award'
-    const earned = game.results[game.wave].medal
-    award.classList.toggle('earned', earned)
-    award.textContent = `${earned ? '◆ 获得' : '◇ 未获得'}「${medals[game.wave].name}」 · 下波目标　${medals[game.wave + 1].goal}`
-    next.before(award, preview, options)
-    next.after(homeButton())
-    next.focus({ preventScroll: true })
   }
 
   // 更新所有随游戏阶段变化的内容，每次切换阶段时执行一次。
@@ -358,6 +370,8 @@ function mountGame(renderer: Renderer) {
     combat.hidden = game.phase !== 'playing'
     intro.getAnimations().forEach(animation => animation.cancel())
     intro.hidden = true
+    armed = false
+    explosion = undefined
     zoom = swap = 0
     setScope(false)
     fireHeld = false
@@ -369,7 +383,11 @@ function mountGame(renderer: Renderer) {
     const finished = game.phase === 'lost' || game.phase === 'won'
     objective.hidden = !playing && game.phase !== 'paused'
     sector.hidden = !objective.hidden
+    const previousCleared = clearedMaps()
     if (finished || game.phase === 'shop') saveWave(game)
+    const mapIndex = maps.findIndex(entry => entry.id === game.map)
+    sector.innerHTML = `<i></i> 北区 · ${maps[mapIndex].name}`
+    lamp.hidden = !playing || (game.map !== 'forest' && game.map !== 'hospital')
     overlay.classList.toggle('shopping', game.phase === 'shop' || finished)
     overlay.scrollTop = 0
     overlay.hidden = playing
@@ -379,7 +397,7 @@ function mountGame(renderer: Renderer) {
     viewport.classList.toggle('playing', playing)
     pauseButton.disabled = !playing && game.phase !== 'paused'
     const labels: Record<Phase, string> = {
-      ready: '等待部署', playing: waveNames[game.wave], shop: '波次间歇',
+      ready: '等待部署', playing: game.plan.name, shop: '波次间歇',
       paused: '已暂停', lost: '防线失守', won: '任务完成',
     }
     setText(phaseLabel, labels[game.phase])
@@ -387,7 +405,7 @@ function mountGame(renderer: Renderer) {
     if (playing) {
       if (overlay.contains(document.activeElement)) (document.activeElement as HTMLElement).blur()
       if (!resume) {
-        const title = `0${game.wave + 1}　/　${waveNames[game.wave]}`
+        const title = `${maps[mapIndex].name} · ${String(game.wave + 1).padStart(2, '0')}　/　${game.plan.name}`
         if (reducedMotion.matches) showToast(title)
         else {
           intro.textContent = title
@@ -401,14 +419,21 @@ function mountGame(renderer: Renderer) {
     } else if (game.phase === 'shop') {
       drawShop()
     } else if (game.phase === 'paused') {
-      const resumeButton = drawPanel('暂停', '准备好后继续防守。', '继续防守', togglePause)
+      const resumeButton = drawPanel('暂停', game.endless ? buildSummary(game) : '准备好后继续防守。', '继续防守', togglePause)
       resumeButton.after(homeButton())
       resumeButton.focus()
     } else if (finished) {
       const scoreLabel = game.score > previousBest ? '刷新最高分' : `历史最高 ${best}`
-      const restart = drawPanel(game.phase === 'won' ? '防线守住了' : '防线失守',
-        `本局得分 ${game.score}　/　${scoreLabel}`, '再挑战一次', start)
+      const restart = drawPanel(game.phase === 'won' ? mapIndex === maps.length - 1 ? '五座哨站全部守住' : '防线守住了' : '防线失守',
+        game.endless ? `守住 ${game.wave} 波 · 得分 ${game.score} · ${game.wave > previousBest ? '新纪录' : '最高 ' + bestWave + ' 波'}`
+          : `本局得分 ${game.score}　/　${scoreLabel}`, '再挑战一次', () => start())
       restart.before(reportCard(game))
+      if (game.phase === 'won' && maps[mapIndex + 1]) {
+        const next = maps[mapIndex + 1]
+        const label = previousCleared < clearedMaps() ? '已解锁' : '下一站'
+        restart.before(makeButton(`${label} · ${next.name} ↗`, () => start('campaign', next.id), 'primary onward'))
+        restart.className = 'small-button home'
+      }
       restart.after(homeButton(true))
       restart.focus({ preventScroll: true })
     }
@@ -427,6 +452,7 @@ function mountGame(renderer: Renderer) {
   let origin = aim
   // 记录开镜时的位置，鼠标灵敏度以这个点为基准计算。
   function setScope(value: boolean) {
+    if (value && armed) return
     origin = aim
     hudDirty = true
     scope = value
@@ -469,10 +495,13 @@ function mountGame(renderer: Renderer) {
 
   // 扣一次扳机：先确定目标，再根据结果给出反馈。
   function shoot() {
-    const target = renderer.targetAt(game.enemies, aim)
+    if (game.recover > 0 || game.reloading > 0) return
+    const [target, ...extra] = renderer.shotTargets(game, aim)
+    const kills = game.kills
     const previousScore = game.score
-    const wasEnraged = target && enraged(target.enemy)
-    const result = game.shoot(target?.enemy, target?.head)
+    const boss = game.boss
+    const wasEnraged = boss && enraged(boss)
+    const result = game.shoot(target?.enemy, target.head, target.barrel, extra)
     if (result === 'blocked') return
     if (result === 'empty') {
       audio.play('empty')
@@ -480,16 +509,20 @@ function mountGame(renderer: Renderer) {
       return
     }
     hudDirty = true
-    head = !!target?.head
+    head = result === 'critical' || target.head
     hit = 0
     shotAge = 0
     audio.shot(game.weaponIndex)
     if (result !== 'miss') {
       hit = 0.17
-      audio.play(target?.head ? 'headshot' : 'hit')
+      if (result === 'shield' || result === 'break') {
+        audio.play('metal')
+        showToast(result === 'break' ? '盾牌击碎' : '盾牌格挡 · 瞄准头部')
+      } else audio.play(head ? 'headshot' : 'hit')
     }
+    if (result === 'barrel') showToast(`油桶引爆 · +${game.score - previousScore} 分`)
     if (result === 'kill' || result === 'critical') {
-      const label = result === 'critical' ? '爆头击杀' : '击杀'
+      const label = game.kills - kills > 1 ? `一击 ×${game.kills - kills}` : result === 'critical' ? '爆头击杀' : '击杀'
       const points = game.score - previousScore
       const pop = document.createElement('span')
       pop.textContent = `${label}  +${points}`
@@ -503,9 +536,9 @@ function mountGame(renderer: Renderer) {
     } else if (result === 'hit' && target?.head) {
       showToast('爆头命中')
     }
-    if (target?.enemy.kind === 'boss') {
-      if (target.enemy.death !== null) showToast(`监工倒下 · +${game.score - previousScore} 分`)
-      else if (!wasEnraged && enraged(target.enemy)) {
+    if (boss) {
+      if (boss.death !== null) showToast(`监工倒下 · +${game.score - previousScore} 分`)
+      else if (!wasEnraged && enraged(boss)) {
         audio.play('alarm')
         showToast('监工狂暴 · 移动和攻击加速')
       }
@@ -513,8 +546,29 @@ function mountGame(renderer: Renderer) {
     updateRecord()
   }
 
-  deployButton.addEventListener('click', start)
-  deployButton.firstChild!.textContent = '开始防守 '
+  function arm() {
+    if (!game.inventory.grenade || game.phase !== 'playing') return
+    armed = !armed
+    fireHeld = false
+    setScope(false)
+    zoom = 0
+    hudDirty = true
+    if (armed) showToast('点击目标区域投掷 · 再按 G 取消')
+  }
+  function deployBarrier() {
+    if (!game.deployBarrier()) return
+    hudDirty = true
+    showToast('路障已部署 · 耐久 +40')
+  }
+  grenade.addEventListener('click', arm)
+  barrier.addEventListener('click', deployBarrier)
+  function illuminate() {
+    if (game.illuminate()) audio.play('click')
+  }
+  lamp.addEventListener('click', illuminate)
+  endlessButton.addEventListener('click', () => chooseMap('endless'))
+  deployButton.addEventListener('click', () => chooseMap('campaign'))
+  deployButton.firstChild!.textContent = '五波战役 '
   deployButton.disabled = false
   syncHud()
   pauseButton.addEventListener('click', togglePause)
@@ -543,6 +597,17 @@ function mountGame(renderer: Renderer) {
   canvas.addEventListener('pointerdown', event => {
     if (game.phase !== 'playing') return
     pointFrom(event)
+    if (armed && event.button === 0) {
+      const before = game.kills
+      if (game.grenade(renderer.blastTargets(game.enemies, aim))) {
+        explosion = { ...aim, age: 0 }
+        audio.play('blast')
+        showToast(`手雷 · 击退 ${game.kills - before}`)
+      }
+      armed = false
+      hudDirty = true
+      return
+    }
     if (event.button === 2) {
       setScope(!scope)
     } else if (event.button === 0) {
@@ -582,7 +647,7 @@ function mountGame(renderer: Renderer) {
   }
 
   window.addEventListener('keydown', event => {
-    if (preferences.dialog.open) return
+    if (preferences.dialog.open || route.open) return
     if (event.code === 'Space' && game.phase === 'playing' && !(event.target instanceof HTMLButtonElement && event.target.matches(':focus-visible'))) {
       event.preventDefault()
       if (!event.repeat) freeze()
@@ -595,8 +660,11 @@ function mountGame(renderer: Renderer) {
     }
     if (event.code === 'Escape') togglePause()
     if (game.phase !== 'playing') return
+    if (event.code === 'KeyL') illuminate()
+    if (event.code === 'KeyG') arm()
+    if (event.code === 'KeyB') deployBarrier()
     if (event.code === 'KeyR') reload()
-    const weaponKeys = ['Digit1', 'Digit2', 'Digit3']
+    const weaponKeys = weapons.map((_, i) => 'Digit' + (i + 1))
     const index = weaponKeys.indexOf(event.code)
     if (index !== -1) equip(index)
   })
@@ -612,13 +680,17 @@ function mountGame(renderer: Renderer) {
     const dt = Math.min(0.05, (now - previous) / 1000)
     previous = now
     // 记录更新前的状态，与更新后对比，用来触发音效和刷新 HUD。
+    const protection = game.barrier
     const health = game.health
     const reloadBefore = game.reloading
     const boss = game.boss
     const streakBefore = game.streak
     const countBefore = game.livingEnemies
+    const pods = game.podWarning
+    const blackout = game.blackout
     game.update(dt)
-    if (health !== game.health || streakBefore !== game.streak || countBefore !== game.livingEnemies
+    if ((!pods && game.podWarning) || (!blackout && game.blackout)) audio.play('alarm')
+    if (protection !== game.barrier || health !== game.health || streakBefore !== game.streak || countBefore !== game.livingEnemies
       || (reloadBefore > 0 && !game.reloading)) hudDirty = true
     if (!boss && game.boss) audio.play('alarm')
     if (game.phase === 'playing') {
@@ -626,17 +698,33 @@ function mountGame(renderer: Renderer) {
       audio.update(game, dt)
     }
     if (health > game.health) audio.play('breach')
+    if (heardBlasts !== game.blastCount) {
+      heardBlasts = game.blastCount
+      audio.play('blast')
+      updateRecord()
+      hudDirty = true
+    }
     if (shownPhase !== game.phase) refreshPhase()
     if (fireHeld && game.reloading === 0) shoot()
+    if (explosion && (explosion.age += dt) >= .9) explosion = undefined
     shotAge += dt
     hit = Math.max(0, hit - dt)
     toastSeconds = Math.max(0, toastSeconds - dt)
     if (toastSeconds === 0 && !toast.hidden) toast.hidden = true
+    if (!lamp.hidden) {
+      const hospital = game.map === 'hospital'
+      lamp.disabled = hospital ? !game.blackout : game.cooldown > 0
+      lamp.classList.toggle('lit', game.light > 0)
+      setText(lamp, hospital ? game.blackout ? '备用电源 L' : game.light ? '备用供电' : '供电正常'
+        : game.light ? `照明 ${Math.ceil(game.light)}s`
+        : game.cooldown ? `冷却 ${Math.ceil(game.cooldown)}s` : '探照灯 L')
+    }
     updateHud()
     const motion = !reducedMotion.matches
     zoom = motion ? Math.max(0, Math.min(1, zoom + (scope ? dt : -dt) / 0.2)) : Number(scope)
     swap = motion ? Math.max(0, swap - dt / 0.2) : 0
     if (game.phase !== 'ready') renderer.draw(game, aim, {
+      armed, explosion,
       zoom: zoom * zoom * (3 - 2 * zoom), shotAge, hit, head, time: now / 1000, swap, motion,
     })
     trackFrame(now, game)
@@ -644,7 +732,7 @@ function mountGame(renderer: Renderer) {
   }
   element('loading').hidden = true
   element('actions').inert = false
-  deployButton.hidden = false
+  endlessButton.hidden = deployButton.hidden = false
   audio.scene = 'cover'
   audio.unlock(muteButton)
   requestAnimationFrame(frame)
