@@ -182,7 +182,7 @@ function mountGame(renderer: Renderer) {
       if (bossHealth.max !== boss.maxHp) bossHealth.max = boss.maxHp
       if (bossHealth.value !== boss.hp) bossHealth.value = boss.hp
       bossPanel.classList.toggle('rage', enraged(boss))
-      const prefix = game.plan.ability ? abilities[game.plan.ability].name : '矿场'
+      const prefix = game.plan.ability ? abilities[game.plan.ability].name : game.plan.indoor ? '隔离区' : '矿场'
       const armor = boss.armor ? ` · 甲 ${boss.armor}` : ''
       setText(bossLabel, `${prefix}监工${armor}${enraged(boss) ? ' · 狂暴' : ''}   ${boss.hp} / ${bossHealth.max}`)
     }

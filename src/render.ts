@@ -6,6 +6,8 @@ import { Barricade, barricadeUrl } from './barricade'
 import { EnemyEffects } from './enemy-effects'
 import { ExplosionLayer, explosionUrl } from './explosion'
 import { shotgunIndex, scatter } from './config/weapons'
+import { lighting, type Lighting } from './lighting'
+import { scopeGlass } from './optics'
 import { Weather } from './weather'
 import { backgrounds, podUrl, drumUrl, drumHalfWidth, fuelDrum } from './map-art'
 import { pacing } from './config/waves'
@@ -30,7 +32,7 @@ export class Renderer {
   private readonly backdrop = new Graphics()
   private readonly shade = new Graphics()
   private readonly scopeMask = new Graphics()
-  private readonly scopeRing = new Graphics()
+  private readonly scopeRing = scopeGlass()
   private readonly enemies = new Container({ sortableChildren: true })
   private readonly scopedEnemies = new Container({ sortableChildren: true })
   private readonly enemyViews = new Map<number, EnemyView>()
@@ -130,7 +132,7 @@ export class Renderer {
     this.weapon.addChild(...this.weapons.map(weapon => weapon.art), smoke, glow, core, casing)
     app.stage.eventMode = 'none'
     app.stage.addChild(this.scene, this.shade, this.scopeScene, this.scopeMask, this.scopeRing,
-      this.weapon, this.reticle, this.blast, this.damage)
+      this.weapon, this.weather.lens, this.reticle, this.blast, this.damage)
     new ResizeObserver(() => this.resize()).observe(viewport)
     this.resize()
   }
@@ -161,7 +163,6 @@ export class Renderer {
     this.backdrop.clear().rect(0, 0, width, height).fill('#3d443b')
     this.shade.clear().rect(0, 0, width, height).fill('#080b08e8')
     this.scopeMask.clear().circle(0, 0, this.scopeRadius).fill('#fff')
-    this.scopeRing.clear().circle(0, 0, this.scopeRadius).stroke({ color: '#777b65', width: 2 })
 
     const center = { x: width / 2, y: height / 2 }
     this.damage.clear()
@@ -204,7 +205,7 @@ export class Renderer {
     return { x, y, h: Math.max(32, h * .64) }
   }
 
-  private drawStreet(game: Game, motion: boolean) {
+  private drawStreet(game: Game, light: Lighting, motion: boolean) {
     for (const { lane, views } of this.pods) {
       for (const view of views) {
         view.visible = game.podWarning
@@ -220,6 +221,7 @@ export class Renderer {
       if (!pair.normal.visible) return
       const { x, y, h } = this.drumPoint(barrel)
       for (const view of [pair.normal, pair.scoped]) {
+        view.tint = light.surface
         view.position.set(x, y)
         view.scale.set(h)
         view.zIndex = y
@@ -301,8 +303,8 @@ export class Renderer {
       // 以瞄准点为中心缩放，让镜中心始终对准同一目标。
       this.shade.alpha = zoom
       this.scopeRing.alpha = zoom
-      this.scopeRing.scale.set(0.8 + zoom * 0.2)
-      this.scopeMask.scale.copyFrom(this.scopeRing.scale)
+      this.scopeMask.scale.set(.8 + zoom * .2)
+      this.scopeRing.scale.set(this.scopeMask.scale.x * this.scopeRadius / 352)
       const scopeZoom = 1 + zoom * (game.weapon.scopeZoom * (1 + recoil * 0.055) - 1)
       this.scopeScene.scale.set(scopeZoom)
       this.scopeScene.position.set(aim.x * (1 - scopeZoom), aim.y * (1 - scopeZoom))
@@ -311,11 +313,14 @@ export class Renderer {
     }
 
     const targets = this.targets(game.enemies)
-    const tint = this.weather.draw(game, this.width, this.height, motion, scopeVisible, this.lowQuality)
-    this.background.tint = this.scopedBackground.tint = tint
+    const light = lighting(game, motion)
+    this.weather.draw(game, light, this.width, this.height, motion, scopeVisible, this.lowQuality)
+    this.background.tint = this.scopedBackground.tint = light.background
+    this.fence.normal.tint = this.fence.scoped.tint = light.surface
+    this.weapons[game.weaponIndex].art.tint = shotAge < .075 && motion ? 0xffebce : light.surface
     this.shots.draw(playing ? effects.dt : 0, motion, this.lowQuality)
-    this.drawStreet(game, motion)
-    this.drawEnemies(game, targets, scopeVisible, motion)
+    this.drawStreet(game, light, motion)
+    this.drawEnemies(game, targets, scopeVisible, light, motion)
     this.drawFence(game, targets, motion)
     this.weapon.visible = playing ? zoom < 1 : game.phase === 'ready'
     if (this.weapon.visible) {
@@ -390,7 +395,7 @@ export class Renderer {
   }
 
   // 每个敌人在普通画面和镜内各有一个精灵，离场后一并移除。
-  private drawEnemies(game: Game, targets: Target[], scopeVisible: boolean, motion: boolean) {
+  private drawEnemies(game: Game, targets: Target[], scopeVisible: boolean, light: Lighting, motion: boolean) {
     const active = new Set<number>()
     for (const target of targets) {
       const { enemy, x, y, h } = target
@@ -405,9 +410,9 @@ export class Renderer {
         this.enemyViews.set(enemy.id, view)
       }
       const reaction = this.shots.reactions.get(enemy)
-      this.enemyArt.pose(view.normal, enemy, x, y, h, motion, reaction)
+      this.enemyArt.pose(view.normal, enemy, x, y, h, light, motion, reaction)
       view.normal.root.alpha *= game.visibility(enemy)
-      if (scopeVisible) this.enemyArt.pose(view.scoped, enemy, x, y, h, motion, reaction)
+      if (scopeVisible) this.enemyArt.pose(view.scoped, enemy, x, y, h, light, motion, reaction)
       view.scoped.root.alpha = view.normal.root.alpha
     }
     for (const [id, view] of this.enemyViews) {

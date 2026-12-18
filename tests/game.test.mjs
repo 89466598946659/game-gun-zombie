@@ -1,3 +1,4 @@
+import { lighting } from '../src/lighting.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { pump, pumpPosition, recoilAt, reloadMotion } from '../src/weapon-motion.ts'
@@ -441,4 +442,40 @@ test('同一发霰弹依次击盾、破盾和击中身体，反馈顺序与伤�
   game.choices = []
   game.nextWave()
   assert.deepEqual(game.pelletResults, [])
+})
+
+test('雷暴只在室外闪光，减少动态效果时保留雨景且不闪光', () => {
+  const game = new Game(seeded())
+  game.plan.weather = 4
+  game.elapsed = 4
+  assert.equal(lighting(game, true).flash, 1)
+  assert.equal(lighting(game, false).flash, 0)
+  assert.equal(lighting(game, false).rain, true)
+  game.elapsed = 4.24
+  assert.ok(lighting(game, true).flash > 0)
+  game.elapsed = 5
+  assert.equal(lighting(game, true).flash, 0)
+  const lab = new Game(seeded(), 'campaign', 'lab')
+  lab.plan.weather = 4
+  lab.elapsed = 4
+  lab.rushUntil = 6
+  const light = lighting(lab, true)
+  assert.ok(light.alert && !light.rain && !light.flash)
+})
+
+test('静态环境光仍响应停电、供电和森林探照灯', () => {
+  const hospital = new Game(seeded(), 'campaign', 'hospital')
+  hospital.startWave()
+  hospital.elapsed = 8.05
+  const dark = lighting(hospital, false)
+  assert.ok(dark.outage)
+  assert.ok(hospital.illuminate())
+  assert.notEqual(lighting(hospital, false).background, dark.background)
+  const forest = new Game(seeded(), 'campaign', 'forest')
+  forest.startWave()
+  const unlit = lighting(forest, false)
+  assert.ok(forest.illuminate())
+  const lit = lighting(forest, false)
+  assert.ok(lit.search)
+  assert.notEqual(lit.surface, unlit.surface)
 })

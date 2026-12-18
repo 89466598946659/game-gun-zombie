@@ -1,4 +1,10 @@
-import { Assets, Container, Graphics, GraphicsContext, Rectangle, Sprite, Texture } from 'pixi.js'
+import { Assets, Container, Rectangle, Sprite, Texture } from 'pixi.js'
+import type { Lighting } from './lighting'
+import { softLightTexture } from './weather'
+import patient from '../assets/images/patient.webp'
+import orderly from '../assets/images/orderly.webp'
+import hazmat from '../assets/images/hazmat.webp'
+import chief from '../assets/images/chief.webp'
 import type { Reaction } from './shot-effects'
 import { enraged, type Enemy, type EnemyKind } from './game'
 import { acidAttack } from './config/enemies'
@@ -15,6 +21,30 @@ export { shieldUrl }
 
 // 依次为 x、y、宽、高和水平轴心。站立姿势的轴心对准头部。
 const atlasFrames = {
+  patient: [
+    [81,6,125,251,55], [300,8,129,245,61], [529,10,129,247,57], [756,13,133,244,55],
+    [78,261,131,244,52], [303,259,133,245,52], [531,261,130,244,49], [761,260,130,245,51],
+    [57,508,172,240,56], [278,507,194,241,64], [509,516,183,231,58], [739,530,177,215,59],
+    [51,770,168,200,84], [269,796,189,173,94], [500,835,187,133,93], [727,866,193,103,96],
+  ],
+  orderly: [
+    [79,11,122,245,58], [298,12,130,236,65], [529,13,130,242,62], [756,13,136,243,61],
+    [72,264,137,240,58], [300,263,135,238,55], [528,263,135,242,54], [757,263,130,242,56],
+    [57,511,170,241,52], [278,510,186,238,63], [510,519,184,229,61], [740,537,173,210,61],
+    [46,770,172,201,86], [266,788,187,184,93], [498,839,183,130,91], [727,866,196,102,98],
+  ],
+  hazmat: [
+    [71,6,138,246,65], [295,7,144,242,70], [522,10,147,244,70], [751,11,145,242,66],
+    [67,258,143,245,63], [294,256,144,246,62], [522,257,146,247,59], [752,258,144,246,60],
+    [45,505,184,241,63], [269,506,201,241,70], [491,512,206,234,74], [729,524,198,221,71],
+    [37,764,178,207,89], [259,780,199,190,99], [493,831,194,140,97], [724,860,198,111,99],
+  ],
+  chief: [
+    [63,4,160,241,75], [284,5,164,240,82], [513,8,163,238,81], [737,11,175,235,85],
+    [60,252,166,238,78], [292,254,163,236,74], [520,252,155,240,70], [744,254,165,238,77],
+    [40,496,198,241,78], [261,500,213,237,82], [489,507,232,229,77], [719,521,217,213,79],
+    [24,750,208,219,104], [254,773,210,196,105], [486,815,235,155,117], [719,842,218,129,109],
+  ],
   screamer: [
     [61,7,192,303,99], [381,7,186,303,93], [700,7,174,303,86], [1010,7,188,303,91],
     [75,321,188,303,87], [392,321,180,303,85], [700,321,181,303,90], [1005,321,191,303,98],
@@ -63,14 +93,11 @@ const atlasFrames = {
 const stepRate = { screamer: 7, spitter: 7.5, bomber: 8.6, shield: 7, walker: 7.6, runner: 12.8, heavy: 5.4, boss: 6.4 }
 const fallStart = 8
 
-// TODO: 室内普通敌人和监工暂用矿场图集，补齐病号服和实验室防护服后按地图切换。
-export const enemyImages = { screamer, spitter, bomber, walker, runner, heavy, boss }
+export const enemyImages = { patient, orderly, hazmat, chief, screamer, spitter, bomber, walker, runner, heavy, boss }
 
 export class EnemyArt {
   private readonly frames: Record<EnemyKind, Texture[]>
-  private readonly shadow = new GraphicsContext()
-    .ellipse(0, 0, 0.25, 0.037).fill('#0b110a24')
-    .ellipse(0, 0, 0.18, 0.026).fill('#0b110a3e')
+  private readonly indoor: Record<EnemyKind, Texture[]>
 
   constructor() {
     const textures = (kind: keyof typeof atlasFrames) => atlasFrames[kind].map(([x, y, width, height, headCenter]) => new Texture({
@@ -80,31 +107,40 @@ export class EnemyArt {
     }))
     const standard = textures('walker')
     this.frames = { screamer: textures('screamer'), spitter: textures('spitter'), bomber: textures('bomber'), walker: standard, shield: standard, runner: textures('runner'), heavy: textures('heavy'), boss: textures('boss') }
+    const inpatient = textures('patient')
+    this.indoor = { ...this.frames, walker: inpatient, shield: inpatient,
+      runner: textures('orderly'), heavy: textures('hazmat'), boss: textures('chief') }
   }
 
   // 精灵按一个单位的高度创建，pose 再按投影后的高度缩放。
   create(kind: EnemyKind) {
     const root = new Container()
     const body = new Sprite(this.frames[kind][0])
-    root.addChild(new Graphics(this.shadow), body)
+    const shadow = new Sprite(softLightTexture)
+    const contact = new Sprite(softLightTexture)
+    shadow.anchor.set(.5)
+    contact.anchor.set(.5)
+    shadow.tint = 0x050710
+    contact.tint = 0x090a0b
+    root.addChild(shadow, contact, body)
     const shield = kind === 'shield' ? root.addChild(new Sprite(Assets.get<Texture>(shieldUrl))) : undefined
     if (shield) {
       shield.anchor.set(.5, 0)
       shield.setSize(.47, .71)
       shield.y = -.82
     }
-    return { root, body, shield }
+    return { root, body, shield, shadow, contact }
   }
 
   // 选出行走、攻击、受击或倒地的画面帧，再摆放精灵。
-  pose(art: EnemySprite, enemy: Enemy, x: number, y: number, height: number, motion: boolean, reaction?: Reaction) {
+  pose(art: EnemySprite, enemy: Enemy, x: number, y: number, height: number, light: Lighting, motion: boolean, reaction?: Reaction) {
     const { root, body } = art
     if (art.shield) {
       art.shield.visible = enemy.shield > 0 && enemy.death === null
       art.shield.tint = enemy.hit > .12 ? 0xffbb70 : enemy.shield <= 2 ? 0xbd9170 : 0xffffff
       art.shield.rotation = Math.sin(enemy.age * 5) * .025
     }
-    const frames = this.frames[enemy.kind]
+    const frames = (light.hospital || light.lab ? this.indoor : this.frames)[enemy.kind]
     const death = enemy.death
     const walk = Math.floor(enemy.age * stepRate[enemy.kind] + enemy.id * 3) % 8
     // TODO: 有独立喷吐动作图后，替换蓄力时复用的受击姿势，并校准嘴部发射点。
@@ -120,6 +156,17 @@ export class EnemyArt {
     const dissolve = enemy.kind === 'bomber' && death !== null ? Math.max(0, 1 - death / .14) : 1
     root.alpha = (0.82 + enemy.progress * 0.18) * fade * dissolve
     root.zIndex = y
+    root.tint = light.outage ? 0xaebed1 : light.surface
+    const prone = death === null ? 0 : Math.min(1, death / (fallTime * 6))
+    // TODO: 软投影暂用椭圆近似，后续按动作帧烘焙轮廓，贴合抬脚和倒地姿势。
+    const cast = light.shadow * (1 - prone)
+    art.shadow.position.set(cast, Math.abs(cast) * .22)
+    art.shadow.rotation = .18 * Math.sign(cast)
+    art.shadow.setSize(.63 + .56 * prone + Math.abs(cast), .13 + .12 * prone)
+    art.shadow.alpha = light.outage ? .39 : light.search ? .8 : .58
+    art.contact.setSize(.52 + .59 * prone, .075 + .07 * prone)
+    art.contact.alpha = .83
+    art.contact.x = prone * (reaction?.side ?? (enemy.id % 2 ? -1 : 1)) * .085
     body.texture = texture
     body.anchor.copyFrom(texture.defaultAnchor!)
     // 倒地时保持固定的像素比例，让躺倒的姿势贴近地面。
