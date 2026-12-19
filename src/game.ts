@@ -129,8 +129,12 @@ export class Game {
   private drawPerks() {
     const pool = (Object.keys(perks) as Perk[]).filter(key => this.rank(key) < perks[key][2])
     const other = pool.filter(key => !this.choices.includes(key))
-    const available = other.length >= 3 ? other : pool
-    this.choices = Array.from({ length: 3 }, () => available.splice(Math.floor(this.random() * available.length), 1)[0])
+    // 优先抽未展示的卡，长局只剩一两张新卡时再从旧选项中补齐。
+    const previous = this.choices.slice()
+    this.choices = Array.from({ length: 3 }, () => {
+      const available = other.length ? other : previous
+      return available.splice(Math.floor(this.random() * available.length), 1)[0]
+    })
   }
 
   get canReroll() {

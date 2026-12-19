@@ -51,6 +51,7 @@ export class ShotEffects {
   }
 
   draw(dt: number, motion: boolean, low: boolean) {
+    if (!this.marks.length) return
     const g = this.graphics.clear()
     for (let n = this.marks.length - 1; n >= 0; n--) {
       const mark = this.marks[n]

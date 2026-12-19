@@ -5,12 +5,12 @@ import type { Game } from './game'
 export function monitor(renderer: Renderer) {
   const panel = document.querySelector<HTMLElement>('#diagnostics')!
   const toggle = document.querySelector<HTMLInputElement>('#show-diagnostics')!
-  let start = 0
-  let frames = 0
+  let start: number | undefined
+  let firstFrame = 0
+  let phase: Game['phase'] | undefined
   let enabled = false
   function reset() {
-    frames = 0
-    start = 0
+    start = undefined
   }
   function show(value: boolean) {
     reset()
@@ -28,20 +28,21 @@ export function monitor(renderer: Renderer) {
 
   return (now: number, game: Game) => {
     if (!enabled) return
-    const elapsed = now - start
-    if (start) {
-      frames++
-      // 取半秒内的平均值，让数字稳定易读。
-      if (elapsed < 500) return
-    }
+    // RAF 在暂停时仍会回调，只有真正提交给 PixiJS 的画面才计入 FPS。
+    const elapsed = start === undefined || phase !== game.phase ? 0 : now - start
+    if (elapsed && elapsed < 500) return
+    const frames = renderer.renderedFrames - firstFrame
     const { backend, resolution, quality, particles } = renderer.diagnostics
-    const ms = frames ? elapsed / frames : 0
-    const timing = game.phase === 'ready' ? '等待部署' : ms ? `${Math.round(1000 / ms)} FPS   ${ms.toFixed(1)} ms` : '采样中…'
+    let timing = '采样中…'
+    if (game.phase === 'ready') timing = '等待部署'
+    else if (elapsed && !frames) timing = '0 FPS   静止画面'
+    else if (elapsed) timing = `${Math.round(frames * 1000 / elapsed)} FPS   ${(elapsed / frames).toFixed(1)} ms`
     panel.textContent = [
       timing, `${backend} · ${quality}`, resolution,
       `存活 ${game.livingEnemies}   粒子 ${particles}`,
     ].join('\n')
     start = now
-    frames = 0
+    firstFrame = renderer.renderedFrames
+    phase = game.phase
   }
 }

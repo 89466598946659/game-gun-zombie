@@ -116,9 +116,8 @@ export class EnemyArt {
   create(kind: EnemyKind) {
     const root = new Container()
     const body = new Sprite(this.frames[kind][0])
-    const shadow = new Sprite(softLightTexture)
+    const shadow = new Sprite(body.texture)
     const contact = new Sprite(softLightTexture)
-    shadow.anchor.set(.5)
     contact.anchor.set(.5)
     shadow.tint = 0x050710
     contact.tint = 0x090a0b
@@ -138,7 +137,10 @@ export class EnemyArt {
     if (art.shield) {
       art.shield.visible = enemy.shield > 0 && enemy.death === null
       art.shield.tint = enemy.hit > .12 ? 0xffbb70 : enemy.shield <= 2 ? 0xbd9170 : 0xffffff
-      art.shield.rotation = Math.sin(enemy.age * 5) * .025
+      const sway = motion ? Math.sin(enemy.age * 5 + enemy.id) : 0
+      const recoil = motion ? Math.sin(Math.PI * enemy.hit / .2) : 0
+      art.shield.rotation = sway * .025 + recoil * .044
+      art.shield.position.set(sway * .012, -.82 + recoil * .025)
     }
     const frames = (light.hospital || light.lab ? this.indoor : this.frames)[enemy.kind]
     const death = enemy.death
@@ -158,12 +160,6 @@ export class EnemyArt {
     root.zIndex = y
     root.tint = light.outage ? 0xaebed1 : light.surface
     const prone = death === null ? 0 : Math.min(1, death / (fallTime * 6))
-    // TODO: 软投影暂用椭圆近似，后续按动作帧烘焙轮廓，贴合抬脚和倒地姿势。
-    const cast = light.shadow * (1 - prone)
-    art.shadow.position.set(cast, Math.abs(cast) * .22)
-    art.shadow.rotation = .18 * Math.sign(cast)
-    art.shadow.setSize(.63 + .56 * prone + Math.abs(cast), .13 + .12 * prone)
-    art.shadow.alpha = light.outage ? .39 : light.search ? .8 : .58
     art.contact.setSize(.52 + .59 * prone, .075 + .07 * prone)
     art.contact.alpha = .83
     art.contact.x = prone * (reaction?.side ?? (enemy.id % 2 ? -1 : 1)) * .085
@@ -187,6 +183,16 @@ export class EnemyArt {
     body.scale.y *= 1 + .04 * strike - .026 * kick
     body.x = direction * (.024 * kick + collapse * .085)
     body.y = -.02 * Math.sin(Math.PI * collapse)
+    // 以当前帧脚底为轴，把轮廓投向地面。倒地后缩短投影，保留脚下的柔边接触阴影。
+    const cast = light.shadow * 2 * (1 - prone)
+    const depth = .075 + Math.abs(cast) * .14
+    const shadow = art.shadow
+    shadow.texture = texture
+    shadow.anchor.copyFrom(body.anchor)
+    shadow.position.set(body.x, 0)
+    shadow.scale.set(body.scale.x, -scale * Math.hypot(cast, depth))
+    shadow.skew.x = Math.atan2(cast, depth)
+    shadow.alpha = (light.search ? .52 : light.outage ? .18 : .32) * (1 - .55 * prone)
     body.tint = enemy.hit > .15 && (death ?? 0) < .05 ? 0xffdfc8 : enemy.chilled > 0 ? 0x86ddff : enemy.hastened ? 0xffc0e6 : enemy.armor ? 0xa5d9ff : enraged(enemy) ? 0xff8966 : 0xe6e7dc
   }
 }

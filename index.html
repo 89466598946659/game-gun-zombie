@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#111311" />
+    <meta name="theme-color" content="#0a1015" />
     <meta name="description" content="第七哨站，一款浏览器里的第一人称僵尸防守游戏。" />
     <link rel="icon" href="data:," />
     <title>第七哨站 · OUTPOST 07</title>
@@ -11,7 +11,10 @@
   <body>
     <main class="shell" id="shell" data-phase="ready">
       <header class="topbar">
-        <div class="brand" aria-label="第七哨站"><span class="brand-mark" aria-hidden="true">✥</span><span>OUTPOST<span class="brand-number"> / 07</span></span></div>
+        <div class="brand" aria-label="第七哨站"><svg class="brand-mark" aria-hidden="true" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M6 13V6h7m6 0h7v7m0 6v7h-7m-6 0H6v-7"/>
+          <path d="M10 11h12l-7 11h-4l5-8h-6z" fill="currentColor" stroke="none"/>
+        </svg><span>OUTPOST<span class="brand-number"> / 07</span></span></div>
         <div class="top-actions" id="actions" inert>
           <button class="small-button" id="fullscreen" type="button" title="切换全屏 (F)" aria-pressed="false">全屏</button>
           <button class="small-button" id="settings" type="button" aria-haspopup="dialog">设置</button>
@@ -27,7 +30,7 @@
         <div class="edge edge-tl"></div><div class="edge edge-tr"></div><div class="edge edge-bl"></div><div class="edge edge-br"></div>
         <button id="freeze" class="small-button" type="button" title="每波一次，暂停敌人行动 3 秒" hidden>时停 3 秒</button>
         <button id="lamp" class="small-button" type="button" hidden>探照灯 L</button>
-        <div id="boss" hidden><span id="boss-name"></span><progress id="boss-health" aria-label="监工生命值"></progress></div>
+        <div id="boss" hidden><span id="boss-name"></span> <span id="boss-value"></span><progress id="boss-health" aria-label="监工生命值"></progress></div>
         <div id="combat" hidden>
           <div id="points">得分 <b id="score">0</b></div>
           <div id="combo" hidden><strong id="streak"></strong> 连杀<progress id="chain" max="1" aria-label="连杀剩余时间"></progress></div>

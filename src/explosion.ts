@@ -22,6 +22,7 @@ export class ExplosionLayer {
   private used = 0
 
   reset() {
+    if (!this.used) return
     this.sparks.clear()
     for (let i = 0; i < this.used; i++) for (const sprite of this.pool[i]) sprite.visible = false
     this.used = 0
@@ -74,19 +75,25 @@ export class ExplosionLayer {
       sprite.alpha = (i ? frame % 1 : 1 - frame % 1) * (1 - t ** 1.6) * (motion ? 1 : .6)
     }
     if (!motion || age > .56) return
-    for (let i = 0; i < 26; i++) {
-      const angle = i * 2.4 + seed * 7
-      const speed = size * (1.1 + (i * 17 % 11) * .22)
-      const vx = Math.cos(angle) * speed * (kind === 'grenade' ? 1.32 : 1)
-      const vy = Math.sin(angle) * speed - size * .5
-      const px = x + vx * age
-      const py = y + vy * age + size * age ** 2 * 2.4
-      if (py > y + size * .32) continue
-      const fragment = kind !== 'barrel' && i % 3 !== 0
+    // 每次爆炸只有两套笔触，同色碎片合并描边，保留每条轨迹的速度和落地时间。
+    for (let group = 0; group < 2; group++) {
+      const fragment = kind !== 'barrel' && group === 1
       const trail = fragment ? .012 : .027
-      this.sparks.moveTo(px, py).lineTo(px - vx * trail, py - (vy + 4.8 * size * age) * trail)
-        .stroke({ color: fragment ? profile.debris : i % 3 ? 0xffbd55 : 0xffedb2,
-          width: Math.max(1, size * (fragment ? .023 : .009)), alpha: 1 - age / .56 })
+      let visible = false
+      for (let i = 0; i < 26; i++) {
+        if (Number(i % 3 !== 0) !== group) continue
+        const angle = i * 2.4 + seed * 7
+        const speed = size * (1.1 + (i * 17 % 11) * .22)
+        const vx = Math.cos(angle) * speed * (kind === 'grenade' ? 1.32 : 1)
+        const vy = Math.sin(angle) * speed - size * .5
+        const px = x + vx * age
+        const py = y + vy * age + size * age ** 2 * 2.4
+        if (py > y + size * .32) continue
+        visible = true
+        this.sparks.moveTo(px, py).lineTo(px - vx * trail, py - (vy + 4.8 * size * age) * trail)
+      }
+      if (visible) this.sparks.stroke({ color: fragment ? profile.debris : group ? 0xffbd55 : 0xffedb2,
+        width: Math.max(1, size * (fragment ? .023 : .009)), alpha: 1 - age / .56 })
     }
   }
 

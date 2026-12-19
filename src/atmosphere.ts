@@ -92,3 +92,41 @@ export const droplet = paint(48, 64, ctx => {
   ctx.lineWidth = 3
   ctx.stroke()
 })
+
+// 归一化到背景左半幅、纵向 54%–96%。按两张室内地图的走廊边线裁掉墙脚和设备。
+function floorReflection(lab: boolean) {
+  return paint(512, 240, ctx => {
+    const rand = noise(lab ? 83 : 271)
+    ctx.beginPath()
+    ctx.moveTo(488, 0)
+    ctx.lineTo(512, 0)
+    ctx.lineTo(512, 240)
+    ctx.lineTo(0, 240)
+    ctx.lineTo(0, lab ? 105 : 162)
+    if (!lab) ctx.lineTo(258, 94) // 避开轮椅和病床
+    ctx.closePath()
+    ctx.clip()
+    // 灯影随距离缩短，地砖接缝将反光打断。
+    for (const position of lab ? [190, 321, 400, 454] : [185, 327, 430]) {
+      const depth = (512 - position) / 340
+      const top = 112 * depth
+      const length = 158 * depth
+      for (let row = 0; row < length; row++) {
+        const t = row / length
+        const width = (18 + 52 * t) * depth * (.8 + rand() * .4)
+        const x = position + (rand() - .5) * width * .16
+        const g = ctx.createLinearGradient(x - width, 0, x + width, 0)
+        g.addColorStop(0, '#fff0')
+        g.addColorStop(.42, '#ffffff8c')
+        g.addColorStop(.5, '#fff')
+        g.addColorStop(.58, '#ffffff8c')
+        g.addColorStop(1, '#fff0')
+        ctx.globalAlpha = Math.sin(Math.PI * t) * (.35 + rand() * .65)
+        ctx.fillStyle = g
+        ctx.fillRect(x - width, Math.floor(top + row), width * 2, 1)
+      }
+    }
+  })
+}
+
+export const reflections = { lab: floorReflection(true), hospital: floorReflection(false) }

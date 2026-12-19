@@ -93,10 +93,18 @@ export function drawSupplies(game: Game, drawPanel: Panel, makeButton: Button,
     const price = game.weaponIndex === index ? '已装备' : game.unlocked[index] ? '装备' : weapon.price
     const detail = `放大 ${weapon.scopeZoom} 倍 · ${game.capacity(index)} 发`
     const card = offer(weapon.name, index === shotgunIndex ? detail + ' · 九弹丸近距击退' : detail, price, () => game.buy(index))
-    const image = document.createElement('img')
-    image.src = weaponImages[index]
-    image.alt = ''
-    card.prepend(image)
+    if (index === shotgunIndex) {
+      // 三层动作图共用同一张纹理，商店按静止姿势叠放。
+      const preview = document.createElement('span')
+      preview.className = 'shotgun-preview'
+      preview.style.setProperty('--atlas', `url("${weaponImages[index]}")`)
+      card.prepend(preview)
+    } else {
+      const image = document.createElement('img')
+      image.src = weaponImages[index]
+      image.alt = ''
+      card.prepend(image)
+    }
     card.classList.toggle('equipped', index === game.weaponIndex)
   }
   offer('修复防线', `完整度 ${game.health} → ${Math.min(game.maxHealth, game.health + repairAmount)}`,

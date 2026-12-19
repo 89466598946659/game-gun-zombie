@@ -1,5 +1,5 @@
 import { Container, Graphics, GraphicsContext, Sprite, Texture } from 'pixi.js'
-import { cone, droplet, mist, strikes } from './atmosphere'
+import { cone, droplet, mist, reflections as floors, strikes } from './atmosphere'
 import type { Lighting } from './lighting'
 import type { Game } from './game'
 
@@ -36,6 +36,10 @@ export class Weather {
   particleCount = 0
   private readonly particles = new GraphicsContext()
   private lastFrame = ''
+  private skyState = ''
+  private lampState = ''
+  // 雨丝只改变位置，按视口需要创建。最大 1280 / 5 = 256 条，两个视角共用白纹理。
+  private readonly streaks: { normal: Sprite; scoped?: Sprite; speed: number }[] = []
   private readonly sky = new GraphicsContext()
   private readonly lights = new GraphicsContext()
 
@@ -50,14 +54,24 @@ export class Weather {
     const veil = glow(front, mist)
     const beacons = [glow(front), glow(front)]
     const reflections = [glow(back), glow(back)]
+    const rainLayer = front.addChild(new Container())
     front.addChild(new Graphics(this.particles), new Graphics(this.lights))
-    return { back, front, haze, beam, road, bolt, veil, beacons, reflections }
+    return { back, front, rainLayer, haze, beam, road, bolt, veil, beacons, reflections }
   }
 
   readonly lens = new Container()
   private readonly drops = Array.from({ length: 8 }, () => glow(this.lens, droplet))
   readonly normal = this.view()
   readonly scoped = this.view()
+
+  // 与背景共用裁切坐标，横竖屏下都让灯影落在地面。
+  private room = { x: 0, y: 0, width: 0, height: 0 }
+
+  alignRoom(background: Sprite) {
+    const { x, y, width, height } = background
+    this.room = { x, y, width, height }
+    this.lastFrame = ''
+  }
 
   private illuminate(view: Weather['normal'], game: Game, light: Lighting, w: number, h: number, low: boolean) {
     const { time, wave, storm, rain, flash, outage, lab, alert, search, warning } = light
@@ -76,19 +90,20 @@ export class Weather {
       const tint = red ? 0xff3c21 : indoor ? 0xa6edff : 0xffbe6d
       if (indoor) {
         const strength = red ? warning : .15
-        const x = w * (i ? .82 : .18)
-        place(lamp, x, h * .21, w * .51, h * .56, tint, strength * .82)
-        // TODO: 目前按地面透视估算警灯倒影，补充室内地面遮罩后避开设备和墙面。
-        place(reflection, x, h * .74, w * .26, h * .49, tint, strength * .48)
+        const room = this.room
+        const x = room.x + room.width * (i ? .82 : .18)
+        place(lamp, x, room.y + room.height * .21, room.width * .51, room.height * .56, tint, strength * .82)
+        reflection.texture = lab ? floors.lab : floors.hospital
+        place(reflection, room.x + room.width * (i ? .75 : .25), room.y + room.height * .75,
+          room.width * .5, room.height * .42, tint, strength * .63)
+        reflection.scale.x = (i ? -1 : 1) * Math.abs(reflection.scale.x)
       } else {
+        reflection.texture = softLightTexture
+        reflection.scale.x = Math.abs(reflection.scale.x)
         const x = i ? w - 15 : 15
         const strength = storm ? .53 + .25 * Math.sin(time * 3.8) : .33
         place(lamp, x, h * .88, 130, 105, tint, rain ? strength : 0)
         place(reflection, x, h * .84, 60, 120, tint, rain ? strength * .32 : 0)
-        if (rain && view === this.normal) {
-          this.lights.roundRect(x - 6, h * .89 - 15, 12, 15, 3).fill('#21252a')
-            .roundRect(x - 4, h * .89 - 13, 8, 9, 2).fill(tint)
-        }
       }
     }
     beam.visible = search
@@ -128,16 +143,74 @@ export class Weather {
     }
   }
 
+  // 时停时天气不推进，镜头仍可移动，单独更新镜内可见雨丝。
+  clipRain(x: number, y: number, radius: number) {
+    for (const streak of this.streaks) {
+      const { normal } = streak
+      const visible = normal.visible && Math.abs(normal.x - x) <= radius + 6 &&
+        normal.y <= y + radius && normal.y >= y - radius - 22
+      if (visible) {
+        if (!streak.scoped) {
+          const copy = streak.scoped = this.scoped.rainLayer.addChild(new Sprite(Texture.WHITE))
+          copy.anchor.x = .5
+          copy.rotation = normal.rotation
+          copy.scale.copyFrom(normal.scale)
+          copy.tint = normal.tint
+        }
+        const copy = streak.scoped
+        copy.position.copyFrom(normal)
+        copy.alpha = normal.alpha
+        copy.visible = true
+      } else if (streak.scoped) streak.scoped.visible = false
+    }
+  }
+
+  private rainStreaks(count: number, time: number, w: number, h: number, storm: boolean) {
+    for (let i = 0; i < Math.max(count, this.streaks.length); i++) {
+      const layer = i % 2
+      let streak = this.streaks[i]
+      if (!streak) {
+        const speed = .54 + i * .327 % .63 + .32 * layer
+        const normal = this.normal.rainLayer.addChild(new Sprite(Texture.WHITE))
+        const length = 8 + layer * 6
+        normal.anchor.x = .5
+        normal.rotation = Math.atan2(3, length)
+        normal.setSize(.58 + .38 * layer, Math.hypot(3, length) * speed)
+        normal.tint = 0xc5ddf3
+        streak = { normal, speed }
+        this.streaks.push(streak)
+      }
+      streak.normal.visible = i < count
+      if (i >= count) continue
+      const v = (i * .75488 + time * streak.speed * 1.06) % 1
+      const x = (i * .61803 + 1 - .13 * v) % 1 * w
+      streak.normal.position.set(x, v * h)
+      streak.normal.alpha = (storm ? .19 : .14) + layer * .1
+    }
+  }
+
   draw(game: Game, light: Lighting, w: number, h: number, motion: boolean, scoped: boolean, lowQuality: boolean) {
     const { time, wave, rain, storm, flash } = light
     const frame = `${light.background}/${game.map}/${light.search}/${wave}/${time}/${w}/${h}/${motion}/${scoped}/${lowQuality}`
     if (frame === this.lastFrame) return
     this.lastFrame = frame
-    const sky = this.sky.clear()
     const air = this.particles.clear()
-    this.lights.clear()
-    if (!game.plan.indoor && wave >= 2) sky.rect(0, 0, w, h).fill({ color: 0x122645, alpha: rain ? .23 : .12 })
-    if (flash) sky.rect(0, 0, w, h).fill({ color: 0xc4ddff, alpha: flash * .3 })
+    const skyState = `${game.plan.indoor}/${wave}/${flash}/${w}/${h}`
+    if (skyState !== this.skyState) {
+      this.skyState = skyState
+      const sky = this.sky.clear()
+      if (!game.plan.indoor && wave >= 2) sky.rect(0, 0, w, h).fill({ color: 0x122645, alpha: rain ? .23 : .12 })
+      if (flash) sky.rect(0, 0, w, h).fill({ color: 0xc4ddff, alpha: flash * .3 })
+    }
+    const lampState = `${rain}/${storm}/${w}/${h}`
+    if (lampState !== this.lampState) {
+      this.lampState = lampState
+      this.lights.clear()
+      if (rain) for (const x of [15, w - 15]) {
+        this.lights.roundRect(x - 6, h * .89 - 15, 12, 15, 3).fill('#21252a')
+          .roundRect(x - 4, h * .89 - 13, 8, 9, 2).fill(storm ? 0xff3c21 : 0xffbe6d)
+      }
+    }
     this.illuminate(this.normal, game, light, w, h, lowQuality)
     if (scoped) this.illuminate(this.scoped, game, light, w, h, lowQuality)
 
@@ -155,18 +228,18 @@ export class Weather {
       }
       this.particleCount += this.drops.length
     }
-    // 分两层一次描边，近处的雨丝更长，飞尘大小和漂移速度随景深变化。
-    for (let layer = 0; layer < 2; layer++) {
-      for (let i = layer; i < count; i += 2) {
-        const speed = .54 + (i * .327 % .63) + .32 * layer
-        const v = (i * .75488 + time * speed * (rain ? 1.06 : .037)) % 1
-        const x = ((i * .61803 + 1 + (rain ? -.13 * v : time * .023 + .023 * Math.sin(i + time))) % 1) * w
-        const y = (rain ? v : .82 - v * .58) * h
-        if (rain) air.moveTo(x, y).lineTo(x - 3 * speed, y + (8 + layer * 6) * speed)
-        else air.circle(x, y, speed * .95)
+    this.normal.rainLayer.visible = this.scoped.rainLayer.visible = rain
+    if (rain) this.rainStreaks(count, time, w, h, storm)
+    else {
+      for (let layer = 0; layer < 2; layer++) {
+        for (let i = layer; i < count; i += 2) {
+          const speed = .54 + i * .327 % .63 + .32 * layer
+          const v = (i * .75488 + time * speed * .037) % 1
+          const x = (i * .61803 + 1 + time * .023 + .023 * Math.sin(i + time)) % 1 * w
+          air.circle(x, (.82 - v * .58) * h, speed * .95)
+        }
+        air.fill({ color: game.plan.indoor ? 0xd1e8e8 : 0xffdea2, alpha: .16 + layer * .14 })
       }
-      if (rain) air.stroke({ color: 0xc5ddf3, alpha: (storm ? .19 : .14) + layer * .1, width: .58 + .38 * layer })
-      else air.fill({ color: game.plan.indoor ? 0xd1e8e8 : 0xffdea2, alpha: .16 + layer * .14 })
     }
     if (motion && rain && !lowQuality) {
       const splashes = Math.floor(count / 8)
@@ -185,16 +258,31 @@ export class Weather {
     for (const hit of game.impacts) {
       if (hit.kind === 'spitter') continue
       if (!motion) break
-      this.particleCount += 12
+      const pieces = lowQuality ? 6 : 12
+      this.particleCount += pieces
       const t = game.elapsed - hit.time
-      const x = w * 0.51 + hit.lane * Math.min(w * 0.36, h * 0.68)
-      for (let i = 0; i < 12; i++) {
-        const dx = Math.cos(i * 2.4) * (75 + i * 13)
-        const px = x + dx * t
-        const py = h * 0.89 - (110 + i * 18) * t + 560 * t * t
-        const a = i + t * 15
-        air.moveTo(px, py).lineTo(px + 7 * Math.cos(a), py + 7 * Math.sin(a))
-          .stroke({ color: game.levels.armor ? 0xffcc76 : 0xcda06c, width: 2 + i % 3, alpha: 1 - t / 0.56 })
+      const fade = Math.max(0, 1 - t / .55)
+      const x = w * .51 + hit.lane * Math.min(w * .36, h * .68)
+      for (let i = 0; i < pieces; i++) {
+        const seed = i * 2.4 + hit.time * 7
+        const vx = Math.cos(seed) * (105 + i * 13)
+        const vy = -100 - i * 53 % 220
+        const px = x + vx * t
+        const py = h * .89 + vy * t + 560 * t * t
+        if (game.levels.armor) {
+          // 火星沿速度方向拖尾，降温后只剩暗橙色。
+          const trail = .045 * fade
+          air.moveTo(px - vx * trail, py - (vy + 1120 * t) * trail).lineTo(px, py)
+            .stroke({ color: 0xff8a35, width: 1.5, alpha: fade })
+          air.circle(px, py, 1.4).fill({ color: 0xfff1b1, alpha: fade * fade })
+        } else {
+          const angle = seed + t * (i % 2 ? 14 : -19)
+          const dx = Math.cos(angle) * (4 + i % 5)
+          const dy = Math.sin(angle) * (4 + i % 5)
+          air.poly([px + dx, py + dy, px - dx - dy * .25, py - dy + dx * .25,
+            px - dx * .6 + dy * .3, py - dy * .6 - dx * .3], true)
+            .fill({ color: i % 3 ? 0xe4b57e : 0x996442, alpha: fade })
+        }
       }
     }
   }

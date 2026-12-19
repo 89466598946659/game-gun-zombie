@@ -479,3 +479,43 @@ test('静态环境光仍响应停电、供电和森林探照灯', () => {
   assert.ok(lit.search)
   assert.notEqual(lit.surface, unlit.surface)
 })
+
+test('长局重抽优先展示剩余新卡，候选耗尽后不再扣费', () => {
+  for (const remaining of [0, 1, 2, 3]) {
+    const game = new Game(() => 0, 'endless')
+    game.phase = 'shop'
+    game.credits = 100
+    const limited = Object.keys(perks).filter(key => Number.isFinite(perks[key][2]))
+    for (const key of limited.slice(remaining)) game.ranks[key] = perks[key][2]
+    const initial = ['cache', 'cover', 'aid']
+    game.choices = [...initial]
+    assert.equal(game.canReroll, remaining > 0)
+    game.reroll()
+    assert.equal(game.credits, remaining ? 50 : 100)
+    assert.equal(new Set(game.choices).size, 3)
+    assert.equal(game.choices.filter(key => !initial.includes(key)).length, remaining)
+    if (remaining) assert.equal(game.rerollPrice, 100)
+  }
+})
+
+test('城市无尽按 60 Hz 推进一小时，历史记录和场上对象保持有界', () => {
+  const game = new Game(seeded(), 'endless', 'city')
+  game.startWave()
+  for (let tick = 0; tick < 3600 * 60; tick++) {
+    game.update(1 / 60)
+    if (game.phase === 'shop') {
+      assert.ok(game.results.length <= 5)
+      game.choose(game.choices.find(key => perks[key][2] !== Infinity) ?? game.choices[0])
+      game.buy(2)
+      game.nextWave()
+      assert.equal(game.enemies.length + game.impacts.length + game.blasts.length, 0)
+    }
+    assert.equal(game.phase, 'playing')
+    assert.ok(game.livingEnemies <= game.plan.limit)
+    assert.ok(game.enemies.length <= game.plan.roster.length)
+    const target = game.enemies.filter(e => e.death === null).sort((a, b) => b.progress - a.progress)[0]
+    if (!game.ammo) game.reload()
+    else if (target) game.shoot(target, true)
+  }
+  assert.ok(game.wave >= 100)
+})
