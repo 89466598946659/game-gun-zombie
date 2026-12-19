@@ -13,7 +13,7 @@ const shotProfiles = [
   { sample: 'shot-marksman', gain: .43, crack: 1340, level: .65, weight: 74, tail: .38 },
 ]
 // 播放速率低于 1 时音调变低，让大型敌人听起来更沉重。
-// TODO: 用独立录音替换两种室内敌人复用的低吼，保留现有合成声作为加载失败时的备用音。
+// TODO: 补录 groan-screamer.mp3 和 groan-spitter.mp3，缺失时沿用变调低吼。
 const groans = {
   screamer: { sample: 'groan-runner', rate: 1.6 },
   spitter: { sample: 'groan-heavy', rate: .88 },
@@ -249,8 +249,11 @@ export class GameAudio {
     if (this.nextGroan <= 0) {
       this.nextGroan = 1.8 + 2.4 * Math.random()
       const voice = groans[nearest.kind]
-      const rate = voice.rate * (0.94 + Math.random() * 0.12)
-      if (this.sample(context, voice.sample, 0.2 + 0.45 * proximity, rate)) return
+      const variation = 0.94 + Math.random() * 0.12
+      const volume = 0.2 + 0.45 * proximity
+      if ((nearest.kind === 'screamer' || nearest.kind === 'spitter')
+        && this.sample(context, `groan-${nearest.kind}`, volume, variation)) return
+      if (this.sample(context, voice.sample, volume, voice.rate * variation)) return
       const pitch = nearest.kind === 'heavy' ? 68 : 95 + Math.random() * 32
       const level = 0.018 + 0.05 * proximity
       this.tone(context, now, pitch, pitch * 0.68, 0.85, level, 'triangle')

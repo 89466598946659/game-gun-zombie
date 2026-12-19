@@ -14,7 +14,7 @@ import { pacing } from './config/waves'
 import { acidAttack } from './config/enemies'
 import { labPods, type MapId } from './config/maps'
 import { enemyTypes, type Enemy, type Game, type Position, type Barrel, type ShotTarget } from './game'
-import { EnemyArt, enemyImages, shieldUrl, type EnemySprite } from './enemy-art'
+import { EnemyArt, enemyImages, mouthHeight, shieldUrl, type EnemySprite } from './enemy-art'
 import { createWeapons, weaponImages, muzzleUrl, createMuzzleFlash } from './weapon-art'
 
 export interface Point { x: number; y: number }
@@ -386,7 +386,7 @@ export class Renderer {
       }
       if (enemy.hastened) this.effects.haste(x, y, h)
       const ranged = enemy.kind === 'spitter' && enemy.progress >= acidAttack.stop
-      if (ranged) this.effects.charge(x, y - h * .86, h, enemy.attack)
+      if (ranged && !enemy.hit) this.effects.charge(x, y - h * mouthHeight(enemy.attack), h, enemy.attack)
       if (!ranged && enemy.progress < 1) continue
       const top = y - h - 14
       const width = Math.min(64, this.width * 0.1)
@@ -405,7 +405,7 @@ export class Renderer {
         this.launchOffsets.set(drop, offset)
       }
       const originX = start.x + offset * start.h
-      const originY = start.y - start.h * enemyTypes.spitter.height * .86
+      const originY = start.y - start.h * enemyTypes.spitter.height * mouthHeight(1)
       this.effects.spit(originX, originY, end.x, this.height * .89, this.height * .16, t, motion, this.lowQuality)
     }
     if (motion && game.map === 'lab' && game.rushUntil > game.elapsed) {

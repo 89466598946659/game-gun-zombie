@@ -10,6 +10,7 @@ import { enraged, type Enemy, type EnemyKind } from './game'
 import { acidAttack } from './config/enemies'
 import shieldUrl from '../assets/images/shield.webp'
 import screamer from '../assets/images/screamer.webp'
+import spitterAttack from '../assets/images/spitter-attack.webp'
 import spitter from '../assets/images/spitter.webp'
 import bomber from '../assets/images/bomber.webp'
 import walker from '../assets/images/walker.webp'
@@ -50,6 +51,9 @@ const atlasFrames = {
     [75,321,188,303,87], [392,321,180,303,85], [700,321,181,303,90], [1005,321,191,303,98],
     [50,634,202,303,92], [351,650,212,287,92], [659,666,214,271,95], [994,685,201,252,87],
     [25,1012,243,215,122], [315,1052,301,175,150], [620,1100,313,125,156], [936,1123,318,102,159],
+  ],
+  spitterAttack: [
+    [59,47,151,283,75], [311,30,183,300,90], [533,21,259,309,130], [826,56,214,274,113],
   ],
   spitter: [
     [68,5,187,310,94], [378,11,191,304,88], [690,14,200,301,93], [994,22,210,293,103],
@@ -93,9 +97,20 @@ const atlasFrames = {
 const stepRate = { screamer: 7, spitter: 7.5, bomber: 8.6, shield: 7, walker: 7.6, runner: 12.8, heavy: 5.4, boss: 6.4 }
 const fallStart = 8
 
-export const enemyImages = { patient, orderly, hazmat, chief, screamer, spitter, bomber, walker, runner, heavy, boss }
+// 站定、吸气、鼓腮、前探。嘴部高度按各帧脚底到嘴的距离归一化。
+const mouthHeights = [.84, .90, .916, .82] as const
+function spitFrame(attack: number) {
+  return attack >= .966 ? 3 : attack >= .81 ? 2 : attack >= .58 ? 1 : 0
+}
+
+export function mouthHeight(attack: number) {
+  return mouthHeights[spitFrame(attack)]
+}
+
+export const enemyImages = { spitterAttack, patient, orderly, hazmat, chief, screamer, spitter, bomber, walker, runner, heavy, boss }
 
 export class EnemyArt {
+  private readonly spitFrames: Texture[]
   private readonly frames: Record<EnemyKind, Texture[]>
   private readonly indoor: Record<EnemyKind, Texture[]>
 
@@ -105,6 +120,7 @@ export class EnemyArt {
       frame: new Rectangle(x, y, width, height),
       defaultAnchor: { x: headCenter / width, y: 1 },
     }))
+    this.spitFrames = textures('spitterAttack')
     const standard = textures('walker')
     this.frames = { screamer: textures('screamer'), spitter: textures('spitter'), bomber: textures('bomber'), walker: standard, shield: standard, runner: textures('runner'), heavy: textures('heavy'), boss: textures('boss') }
     const inpatient = textures('patient')
@@ -145,13 +161,13 @@ export class EnemyArt {
     const frames = (light.hospital || light.lab ? this.indoor : this.frames)[enemy.kind]
     const death = enemy.death
     const walk = Math.floor(enemy.age * stepRate[enemy.kind] + enemy.id * 3) % 8
-    // TODO: 有独立喷吐动作图后，替换蓄力时复用的受击姿势，并校准嘴部发射点。
-    const attacking = enemy.progress === 1 || (enemy.kind === 'spitter' && enemy.progress >= acidAttack.stop)
-    const pose = attacking ? (enemy.attack > 0.8 ? 9 : enemy.attack < 0.1 ? 10 : 0) : walk
+    const spitting = enemy.kind === 'spitter' && enemy.progress >= acidAttack.stop
+    const pose = enemy.progress === 1 ? (enemy.attack > 0.8 ? 9 : enemy.attack < 0.1 ? 10 : 0) : walk
     const fallTime = reaction?.head ? .065 : enemy.kind === 'heavy' || enemy.kind === 'boss' ? .095 : .08
     const frame = death !== null ? Math.min(frames.length - 1, fallStart + Math.floor(death / fallTime))
       : enemy.hit > 0 ? 8 + Math.floor((0.20 - enemy.hit) * 15) : pose
-    const texture = frames[frame]
+    const texture = spitting && death === null && !enemy.hit
+      ? this.spitFrames[spitFrame(enemy.attack)] : frames[frame]
     root.position.set(x, y)
     root.scale.set(height)
     const fade = death === null ? 1 : Math.min(1, (3 - death) / 0.65)
