@@ -46,7 +46,10 @@
             <h1 id="panel-title">第七哨站</h1>
             <p class="panel-copy">每守住五波战役，沿路线解锁下一处哨站。</p>
             <div class="personal">战役最高分 <b id="home-best">0</b> 无尽纪录 <b id="home-wave">0</b> 波</div>
-            <details id="career"><summary id="career-title">防守档案</summary><div id="collection"></div></details>
+            <div class="archives">
+              <button type="button" id="open-guide" aria-haspopup="dialog" hidden>僵尸图鉴 ↗</button>
+              <details id="career"><summary id="career-title">防守档案</summary><div id="collection"></div></details>
+            </div>
             <div id="loading" role="status">
               <span id="loading-label">正在启动游戏… 若长时间停留，请用系统浏览器打开此文件。</span>
               <progress id="loading-bar" aria-label="加载进度" max="100" value="0"></progress>
@@ -77,6 +80,27 @@
         <span class="touch-hint">轻触目标射击 · 解锁其他武器后可点按切枪</span>
         <span class="footer-tag">OUTPOST DEFENSE</span>
       </footer>
+      <dialog id="guide" aria-labelledby="guide-title">
+        <form method="dialog"><h2 id="guide-title">僵尸图鉴</h2><button class="small-button">关闭 ×</button></form>
+        <div class="guide-layout">
+          <div id="roster" role="group" aria-label="选择僵尸"></div>
+          <div class="specimen">
+            <canvas width="260" height="350" role="img"></canvas>
+            <button type="button" class="small-button" id="guise"></button>
+          </div>
+          <section aria-live="polite">
+            <small id="guide-role"></small>
+            <h3></h3>
+            <dl>
+              <div><dt>基础生命</dt><dd></dd></div>
+              <div><dt>防线伤害</dt><dd></dd></div>
+              <div><dt>基础蓄力</dt><dd></dd></div>
+            </dl>
+            <h4>行为特性</h4><p id="behavior"></p>
+            <h4>应对策略</h4><p id="tactic"></p>
+          </section>
+        </div>
+      </dialog>
       <dialog id="route" aria-labelledby="route-title">
         <form method="dialog"><button class="small-button" type="submit">返回首页</button></form>
         <p class="eyebrow"><span></span> OUTPOST　/　07</p>

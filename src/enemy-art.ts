@@ -22,7 +22,7 @@ import heavy from '../assets/images/heavy.webp'
 export { shieldUrl }
 
 // 依次为 x、y、宽、高和水平轴心。站立姿势的轴心对准头部。
-const atlasFrames = {
+export const atlasFrames = {
   patient: [
     [81,6,125,251,55], [300,8,129,245,61], [529,10,129,247,57], [756,13,133,244,55],
     [78,261,131,244,52], [303,259,133,245,52], [531,261,130,244,49], [761,260,130,245,51],

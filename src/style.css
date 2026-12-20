@@ -32,7 +32,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid #ffd697; outline-offs
 #phase { color: var(--accent); }
 /* 战场画面和上方的浮层面板 */
 .viewport { position: relative; isolation: isolate; overflow: hidden; border: 1px solid #435762; background: #30372e; height: clamp(380px, 65svh, 670px); }
-canvas { position: absolute; width: 100%; height: 100%; display: block; touch-action: none; }
+#field { position: absolute; width: 100%; height: 100%; display: block; touch-action: none; }
 .viewport.playing canvas { cursor: none; }
 .edge { position: absolute; width: 16px; height: 16px; border: solid #a6e8f4a3; pointer-events: none; z-index: 2; }
 .edge-tl { left: 9px; top: 9px; border-width: 1px 0 0 1px; }
@@ -365,7 +365,7 @@ body { background: radial-gradient(ellipse at top, #192d3a, #080e14 78%); }
 
 /* 战役路线和无尽部署共用地图选择器 */
 #route { color: #f4efe4; background: var(--panel); border: 1px solid #44606e; width: min(1160px,94vw); padding: clamp(16px,3vw,34px); }
-#route::backdrop { background: #040a10d6; backdrop-filter: blur(6px); }
+#guide::backdrop, #route::backdrop { background: #040a10d6; backdrop-filter: blur(6px); }
 #route form { float: right; }
 #route h2 { margin: 16px 0 5px; font-size: clamp(22px,3vw,34px); }
 #route-note { color: #b7c9d1; margin: 0 0 22px; font-size: 13px; }
@@ -434,7 +434,7 @@ body { background: radial-gradient(ellipse at top, #192d3a, #080e14 78%); }
 .primary:focus-visible { box-shadow: inset 0 0 0 2px #091821, inset 0 0 0 4px #fff; }
 #endless { background-image: linear-gradient(105deg,#62d7ed17,transparent); }
 #endless span, #freeze, .equipped small { color: var(--signal); }
-#route, #preferences {
+#route, #preferences, #guide {
   background-image: linear-gradient(110deg,#14293680,transparent 72%),
     linear-gradient(#8dddf207 1px,transparent 1px), linear-gradient(90deg,#8dddf207 1px,transparent 1px);
   background-size: auto, 28px 28px, 28px 28px;
@@ -464,4 +464,76 @@ body { background: radial-gradient(ellipse at top, #192d3a, #080e14 78%); }
 kbd { background: #15232d; box-shadow: inset 0 -2px #080e1480; }
 @media (max-width: 460px) {
   .metric p::before { display: none; }
+}
+
+/* 僵尸图鉴 */
+.archives { position: relative; max-width: 370px; }
+#open-guide { float: right; padding: 12px 0 12px 6px; background: none; color: var(--signal); border: 0; font-size: 13px; }
+#open-guide:hover { color: white; }
+#guide { width: min(900px, 96vw); max-height: 94dvh; padding: 0; background-color: var(--panel); color: #ebf4f6; border: 1px solid #44606e; }
+#guide form { display: flex; justify-content: space-between; align-items: center; padding: 16px 24px; border-bottom: 1px solid #34505c; }
+#guide h2 { font-size: 20px; letter-spacing: .1em; margin: 0; }
+.guide-layout { display: grid; grid-template-columns: 155px 32% 1fr; gap: 22px; padding: 24px; }
+#roster { display: grid; gap: 5px; }
+#roster button { color: #b6cbd4; border: 1px solid transparent; background: #101f29; text-align: left; font-size: 14px; min-height: 44px; }
+#roster button::before { content: attr(data-index); margin: 0 14px 0 8px; color: var(--muted); font: 12px var(--mono); }
+#roster button:hover { border-color: #578696; }
+#roster [aria-pressed=true] { color: var(--signal); background: #173642; box-shadow: inset 3px 0 var(--signal); }
+.specimen { position: relative; display: grid; place-items: center; padding-bottom: 45px; background: radial-gradient(ellipse,#49738280,transparent 74%),linear-gradient(#06141a30,#06141a90); border: 1px solid #365462; }
+.specimen canvas { width: 100%; height: 340px; object-fit: contain; filter: drop-shadow(0 7px 6px #0009); }
+#guise { position: absolute; bottom: 10px; }
+#guide section { align-self: start; }
+#guide-role { color: var(--signal); font: bold 13px var(--mono); letter-spacing: .08em; }
+#guide h3 { margin: 6px 0 16px; font-size: 32px; }
+#guide dl { display: flex; justify-content: space-between; padding: 12px 0; margin: 0; border-block: 1px solid #34505c; }
+#guide dt { color: var(--muted); font-size: 12px; }
+#guide dd { margin: 4px 0 0; font: bold 19px var(--mono); }
+#guide h4 { color: var(--signal); margin: 19px 0 5px; font-size: 14px; }
+#guide h4:last-of-type { color: var(--accent); }
+#guide p { margin: 0; color: #d0dfe5; font-size: 14px; line-height: 1.75; }
+#behavior { min-height: 2lh; }
+#tactic { min-height: 3lh; }
+@media (max-width: 760px) {
+  .guide-layout { grid-template-columns: 36% 1fr; gap: 14px; padding: 14px; }
+  #guide form { padding: 10px 14px; }
+  #roster { grid-column: 1 / -1; grid-template-columns: repeat(4,1fr); }
+  #roster button { text-align: center; padding: 0; font-size: 13px; }
+  #roster button::before { display: none; }
+  .specimen canvas { height: 260px; }
+}
+@media (max-width: 520px) {
+  .guide-layout { grid-template-columns: 40% 1fr; gap: 12px; padding: 12px; }
+  #guide section { display: contents; }
+  .specimen { grid-row: 2 / 5; padding-bottom: 40px; }
+  .specimen canvas { height: 158px; }
+  #guise { font-size: 12px; padding: 6px 4px; }
+  #guide h3 { margin: 0; font-size: 24px; }
+  #guide dl { display: grid; gap: 8px; justify-content: stretch; }
+  #guide dl div { display: flex; align-items: center; justify-content: space-between; }
+  #guide dd { margin: 0; font-size: 16px; }
+  #guide h4, #guide p { grid-column: 1 / -1; margin: 0; }
+  #guide p { margin-top: -8px; }
+  #open-guide { font-size: 12px; }
+}
+@media (max-width: 360px) {
+  #career summary { letter-spacing: -.05em; font-size: 11px; }
+  #guide-role { font-size: 11px; letter-spacing: 0; }
+  #behavior { min-height: 3lh; }
+  #guide form { padding-block: 6px; }
+  #roster button { min-height: 38px; }
+  .specimen canvas { height: 130px; }
+  #guide p { line-height: 1.55; font-size: 13px; }
+}
+@media (min-width: 521px) and (max-height: 530px) {
+  #guide form { padding: 5px 12px; }
+  #guide h2 { font-size: 16px; }
+  .guide-layout { grid-template-columns: 17% 24% 1fr; gap: 12px; padding: 10px; }
+  #roster { grid-column: auto; grid-template-columns: 1fr; gap: 2px; }
+  #roster button { min-height: 33px; text-align: center; padding: 0; }
+  #roster button::before { display: none; }
+  .specimen canvas { height: 205px; }
+  #guide h3 { font-size: 21px; margin: 2px 0 6px; }
+  #guide dl { padding: 6px 0; }
+  #guide h4 { margin: 8px 0 2px; }
+  #guide p { font-size: 13px; line-height: 1.5; }
 }

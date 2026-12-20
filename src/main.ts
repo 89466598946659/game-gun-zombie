@@ -1,5 +1,6 @@
 // 程序入口：把游戏规则和画面、声音、输入、HUD、面板连接起来。
 import './style.css'
+import { setupGuide } from './guide'
 import { monitor } from './monitor'
 import { configure } from './preferences'
 import { drawSupplies, buildSummary } from './shop'
@@ -101,6 +102,11 @@ function mountGame(renderer: Renderer) {
 
   // 面板会直接替换封面内容，先保留封面节点，返回首页时再放回去。
   const endlessButton = element('endless')
+  const guide = element<HTMLDialogElement>('guide')
+  const openGuide = setupGuide(guide, () => game.phase === 'paused' && (game.map === 'hospital' || game.map === 'lab'))
+  const guideButton = element('open-guide')
+  guideButton.hidden = false
+  guideButton.addEventListener('click', openGuide)
   const route = element<HTMLDialogElement>('route')
   const lamp = element<HTMLButtonElement>('lamp')
   let heardBlasts = 0
@@ -423,7 +429,9 @@ function mountGame(renderer: Renderer) {
       drawShop()
     } else if (game.phase === 'paused') {
       const resumeButton = drawPanel('暂停', game.endless ? buildSummary(game) : '准备好后继续防守。', '继续防守', togglePause)
-      resumeButton.after(homeButton())
+      const guideLink = makeButton('僵尸图鉴', openGuide, 'small-button home')
+      guideLink.setAttribute('aria-haspopup', 'dialog')
+      resumeButton.after(guideLink, homeButton())
       resumeButton.focus()
     } else if (finished) {
       const scoreLabel = game.score > previousBest ? '刷新最高分' : `历史最高 ${records.best}`
@@ -675,7 +683,7 @@ function mountGame(renderer: Renderer) {
   }
 
   window.addEventListener('keydown', event => {
-    if (preferences.dialog.open || route.open) return
+    if (preferences.dialog.open || route.open || guide.open) return
     if (event.code === 'Space' && game.phase === 'playing' && !(event.target instanceof HTMLButtonElement && event.target.matches(':focus-visible'))) {
       event.preventDefault()
       if (!event.repeat) freeze()
