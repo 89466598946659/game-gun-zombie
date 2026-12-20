@@ -545,14 +545,24 @@ function mountGame(renderer: Renderer) {
     records.saveScore(game)
   }
 
+  const grenadeHint = '点击目标区域投掷 · 再按 G 取消'
+  function disarm() {
+    armed = false
+    if (toast.textContent === grenadeHint) {
+      toast.hidden = true
+      toastSeconds = 0
+    }
+    hudDirty = true
+  }
   function arm() {
     if (!game.inventory.grenade || game.phase !== 'playing') return
-    armed = !armed
+    if (armed) return disarm()
+    armed = true
     fireHeld = false
     setScope(false)
     zoom = 0
     hudDirty = true
-    if (armed) showToast('点击目标区域投掷 · 再按 G 取消')
+    showToast(grenadeHint)
   }
   function deployBarrier() {
     if (!game.deployBarrier()) return
@@ -603,8 +613,7 @@ function mountGame(renderer: Renderer) {
         audio.blast('grenade')
         showToast(`手雷 · 击退 ${game.kills - before}`)
       }
-      armed = false
-      hudDirty = true
+      disarm()
       return
     }
     if (event.button === 2) {

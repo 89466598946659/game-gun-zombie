@@ -1,5 +1,5 @@
 // 游戏规则和状态。这里不接触 DOM，可以脱离浏览器运行。
-import { labPods, lampDuration, lampCooldown, type MapId } from './config/maps.ts'
+import { podWarningTime, lampDuration, lampCooldown, type Approach, type MapId } from './config/maps.ts'
 import { weapons, shotgunIndex, scatter } from './config/weapons.ts'
 import { acidAttack, enemyTypes, attackSeconds, type EnemyKind } from './config/enemies.ts'
 import { upgrades, repairCost, repairAmount, obstacleStart, type Upgrade } from './config/upgrades.ts'
@@ -34,6 +34,8 @@ export interface Enemy extends Position {
   chilled: number
   hastened: boolean
   route: number
+  approach?: Approach
+  side: number
   age: number
   attack: number
   hit: number
@@ -83,9 +85,13 @@ export class Game {
   private lastHit?: Enemy
   acid: (Position & { age: number })[] = []
   get blackout() { return this.map === 'hospital' && this.elapsed % 12 >= 8 && !this.light }
-  get podWarning() {
-    return this.map === 'lab' && this.spawned === this.plan.rush && (this.phase === 'playing' || this.phase === 'paused')
+  get pendingPods() {
+    return this.map === 'lab' ? this.plan.pods.find(pair => pair.start === this.spawned) : undefined
   }
+  get podWarning() {
+    return (this.phase === 'playing' || this.phase === 'paused') && !!this.pendingPods
+  }
+  openedPods?: Approach
   get warningSeconds() { return Math.max(0, Math.ceil(this.nextSpawn)) }
   get chargingSpitters() { return this.enemies.filter(e => e.kind === 'spitter' && e.death === null && e.progress >= acidAttack.stop).length }
 
@@ -237,7 +243,7 @@ export class Game {
 
   // 随机选择路线，优先选远处敌人较少的。监工固定走中间。
   private enter(kind: EnemyKind) {
-    const candidates = [-0.94, -0.63, -0.32, 0, 0.32, 0.63, 0.94]
+    const candidates = this.map === 'lab' ? [-.32, -.16, 0, .16, .32] : [-.94, -.63, -.32, 0, .32, .63, .94]
     let lane = 0
     let best = -Infinity
     if (kind !== 'boss') {
@@ -253,19 +259,34 @@ export class Game {
         }
       }
     }
-    const pod = this.map === 'lab' && (this.spawned === this.plan.rush || this.spawned === this.plan.rush + 1)
-    if (pod) lane = labPods.lanes[this.spawned - this.plan.rush]
+    const pair = kind === 'boss' ? undefined : this.plan.pods.find(p => this.spawned === p.start || this.spawned === p.start + 1)
+    const approach = pair?.path
+    const side = pair ? (this.spawned === pair.start ? -1 : 1) : 0
+    if (approach) lane = side * approach[0][1]
+    const destination = approach ? side * approach[approach.length - 1][1] : lane * .8
     const hp = kind === 'boss' ? this.plan.bossHp : enemyTypes[kind].hp
     this.enemies.push({
-      id: this.spawned++, kind, lane, route: lane * 0.8 + (this.random() - 0.5) * 0.4,
+      id: this.spawned++, kind, lane, approach, side, route: destination + (this.random() - 0.5) * 0.4,
       armor: kind === 'boss' && this.plan.ability === 'armor' ? 12 : 0,
-      hp, maxHp: hp, shield: kind === 'shield' ? 4 : 0, chilled: 0, hastened: false, progress: pod ? labPods.progress : 0, attack: 0, age: 0, hit: 0, death: null,
+      hp, maxHp: hp, shield: kind === 'shield' ? 4 : 0, chilled: 0, hastened: false, progress: approach?.[0][0] ?? 0, attack: 0, age: 0, hit: 0, death: null,
     })
   }
 
   // 一边向目标路线靠拢，一边避开前后距离相近的同伴。
   private advanceLane(enemy: Enemy, dt: number) {
-    let steer = (enemy.route - enemy.lane) * 0.35
+    let steer = (enemy.route - enemy.lane) * .35
+    const path = enemy.approach
+    if (path) {
+      for (let i = 1; i < path.length; i++) {
+        const [end, to] = path[i]
+        if (enemy.progress >= end) continue
+        const [start, from] = path[i - 1]
+        const t = (enemy.progress - start) / (end - start)
+        const target = enemy.side * (from + (to - from) * t * t * (3 - 2 * t))
+        steer = (target - enemy.lane) * 5
+        break
+      }
+    }
     for (const other of this.enemies) {
       if (other === enemy || other.death !== null || Math.abs(other.progress - enemy.progress) > 0.18) continue
       const distance = enemy.lane - other.lane
@@ -273,7 +294,8 @@ export class Game {
       const side = Math.sign(distance) || (enemy.id > other.id ? 1 : -1)
       steer += side * Math.max(0, gap - Math.abs(distance)) * 2
     }
-    enemy.lane = Math.max(-1, Math.min(1, enemy.lane + Math.max(-0.22, Math.min(0.22, steer)) * dt))
+    const limit = path && enemy.progress < path[path.length - 1][0] ? .68 : .22
+    enemy.lane = Math.max(-1, Math.min(1, enemy.lane + Math.max(-limit, Math.min(limit, steer)) * dt))
   }
 
   get streakFraction() { return this.streakTime / streakWindow }
@@ -299,6 +321,7 @@ export class Game {
     this.extension = this.rerolls = 0
     this.inventory.grenade = Math.min(items.grenade.limit, this.inventory.grenade + this.rank('supply'))
     this.enemies = []
+    this.openedPods = undefined
     this.detonated = this.light = this.cooldown = 0
     this.blasts = []
     this.pelletResults.length = 0
@@ -357,11 +380,15 @@ export class Game {
     const crowded = living >= this.plan.limit
     if (worldDt > 0 && !crowded && this.spawned < roster.length && this.nextSpawn <= 0) {
       const rush = this.plan.rush
-      if (this.spawned === rush) this.rushUntil = this.elapsed + pacing.rushDuration
+      const opening = this.pendingPods
+      if (opening || this.spawned === rush) {
+        this.openedPods = opening?.path
+        this.rushUntil = this.elapsed + pacing.rushDuration
+      }
       this.enter(roster[this.spawned])
-      const grouped = this.spawned > rush && this.spawned < rush + this.plan.size
+      const grouped = opening || (this.spawned > rush && this.spawned < rush + this.plan.size)
       const gap = grouped ? pacing.rushGap : this.plan.gap(this.spawned)
-      this.nextSpawn = this.podWarning ? labPods.warning : gap * (1 - pacing.jitter + this.random() * 2 * pacing.jitter)
+      this.nextSpawn = this.podWarning ? podWarningTime : gap * (1 - pacing.jitter + this.random() * 2 * pacing.jitter)
     }
     const screamers = this.enemies.filter(e => e.kind === 'screamer' && e.death === null)
     const leader = this.plan.ability === 'rally' ? this.boss : undefined

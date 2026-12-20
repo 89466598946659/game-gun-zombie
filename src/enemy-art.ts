@@ -1,4 +1,5 @@
 import { Assets, Container, Rectangle, Sprite, Texture } from 'pixi.js'
+import { groundOffset, lowerEdge, type Support } from './grounding'
 import type { Lighting } from './lighting'
 import { softLightTexture } from './weather'
 import patient from '../assets/images/patient.webp'
@@ -114,12 +115,28 @@ export class EnemyArt {
   private readonly frames: Record<EnemyKind, Texture[]>
   private readonly indoor: Record<EnemyKind, Texture[]>
 
+  private readonly supports = new Map<Texture, Support[]>()
+
   constructor() {
-    const textures = (kind: keyof typeof atlasFrames) => atlasFrames[kind].map(([x, y, width, height, headCenter]) => new Texture({
-      source: Assets.get<Texture>(enemyImages[kind]).source,
-      frame: new Rectangle(x, y, width, height),
-      defaultAnchor: { x: headCenter / width, y: 1 },
-    }))
+    // 加载时共用一块临时画布，每个死亡帧只读一次。镜内外共用支撑点。
+    const canvas = document.createElement('canvas')
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+    const textures = (kind: keyof typeof atlasFrames) => atlasFrames[kind].map(([x, y, width, height, headCenter], index) => {
+      const source = Assets.get<Texture>(enemyImages[kind]).source
+      const texture = new Texture({
+        source, frame: new Rectangle(x, y, width, height),
+        defaultAnchor: { x: headCenter / width, y: 1 },
+      })
+      if (index >= fallStart) {
+        if (canvas.width < width) canvas.width = width
+        if (canvas.height < height) canvas.height = height
+        ctx.clearRect(0, 0, width, height)
+        ctx.drawImage(source.resource, x, y, width, height, 0, 0, width, height)
+        const pixels = ctx.getImageData(0, 0, width, height).data
+        this.supports.set(texture, lowerEdge(pixels, width, height, headCenter))
+      }
+      return texture
+    })
     this.spitFrames = textures('spitterAttack')
     const standard = textures('walker')
     this.frames = { screamer: textures('screamer'), spitter: textures('spitter'), bomber: textures('bomber'), walker: standard, shield: standard, runner: textures('runner'), heavy: textures('heavy'), boss: textures('boss') }
@@ -176,9 +193,6 @@ export class EnemyArt {
     root.zIndex = y
     root.tint = light.outage ? 0xaebed1 : light.surface
     const prone = death === null ? 0 : Math.min(1, death / (fallTime * 6))
-    art.contact.setSize(.52 + .59 * prone, .075 + .07 * prone)
-    art.contact.alpha = .83
-    art.contact.x = prone * (reaction?.side ?? (enemy.id % 2 ? -1 : 1)) * .085
     body.texture = texture
     body.anchor.copyFrom(texture.defaultAnchor!)
     // 倒地时保持固定的像素比例，让躺倒的姿势贴近地面。
@@ -198,17 +212,28 @@ export class EnemyArt {
     body.rotation = direction * (.043 * kick + .085 * Math.sin(Math.PI * collapse)) + side * strike * .043
     body.scale.y *= 1 + .04 * strike - .026 * kick
     body.x = direction * (.024 * kick + collapse * .085)
-    body.y = -.02 * Math.sin(Math.PI * collapse)
-    // 以当前帧脚底为轴，把轮廓投向地面。倒地后缩短投影，保留脚下的柔边接触阴影。
-    const cast = light.shadow * 2 * (1 - prone)
-    const depth = .075 + Math.abs(cast) * .14
+    body.y = death === null ? 0 : groundOffset(this.supports.get(texture)!, body.scale.x, body.scale.y, body.rotation)
+    // 柔影随躯干横移，躺平后沿地面展开。减少动态效果时也跟随实际姿势。
+    art.contact.position.set(body.x, -.025 * prone)
+    art.contact.setSize(.52 + prone * (texture.width * scale * 1.24 - .52), .075 + .09 * prone)
+    art.contact.alpha = .83
+    // 最后两帧用贴近身体的轮廓暗边，避免把躺平的尸体再倒映到地面。
     const shadow = art.shadow
     shadow.texture = texture
     shadow.anchor.copyFrom(body.anchor)
-    shadow.position.set(body.x, 0)
-    shadow.scale.set(body.scale.x, -scale * Math.hypot(cast, depth))
-    shadow.skew.x = Math.atan2(cast, depth)
-    shadow.alpha = (light.search ? .52 : light.outage ? .18 : .32) * (1 - .55 * prone)
+    if (prone === 1) {
+      shadow.position.set(body.x, body.y + .012)
+      shadow.scale.copyFrom(body.scale)
+      shadow.skew.x = 0
+      shadow.alpha = .5
+    } else {
+      const cast = light.shadow * 2 * (1 - prone)
+      const depth = .075 + Math.abs(cast) * .14
+      shadow.position.set(body.x, 0)
+      shadow.scale.set(body.scale.x, -scale * Math.hypot(cast, depth))
+      shadow.skew.x = Math.atan2(cast, depth)
+      shadow.alpha = (light.search ? .52 : light.outage ? .18 : .32) * (1 - .55 * prone)
+    }
     body.tint = enemy.hit > .15 && (death ?? 0) < .05 ? 0xffdfc8 : enemy.chilled > 0 ? 0x86ddff : enemy.hastened ? 0xffc0e6 : enemy.armor ? 0xa5d9ff : enraged(enemy) ? 0xff8966 : 0xe6e7dc
   }
 }

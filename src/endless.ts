@@ -1,7 +1,7 @@
 import { waves, waveNames, rushStart, rushSize, pacing, spawnGap } from './config/waves.ts'
 import { enemyTypes, type EnemyKind } from './config/enemies.ts'
 
-import type { MapId } from './config/maps.ts'
+import { approaches, type Approach, type MapId } from './config/maps.ts'
 
 export type Mode = 'campaign' | 'endless'
 export const abilities = {
@@ -50,6 +50,7 @@ export function planWave(mode: Mode, wave: number, random: () => number, map: Ma
   }
   const indoor = map === 'hospital' || map === 'lab'
   let rush = endless ? Math.floor(count * .45) : rushStart[stage]
+  const pods: { start: number; path: Approach }[] = []
   if (indoor) {
     for (let i = 0; i < roster.length; i++) {
       if (roster[i] === 'boss') continue
@@ -65,11 +66,19 @@ export function planWave(mode: Mode, wave: number, random: () => number, map: Ma
       if (roster.slice(rush, rush + 2).includes('boss')) rush = roster.indexOf('boss') - 2
       roster[rush] = 'screamer'
       roster[rush + 1] = 'spitter'
+      pods.push({ start: rush, path: approaches.pod })
+      // 后排舱借用名单中较晚的一对，保持原有种类、人数和监工位置。
+      const rear = Math.max(rush + 3, Math.floor(roster.length * .75))
+      for (let i = rear; i + 1 < roster.length; i++) {
+        if (roster[i] === 'boss' || roster[i + 1] === 'boss') continue
+        pods.push({ start: i, path: approaches.rearPod })
+        break
+      }
     }
   }
   const ability = roster.includes('boss') ? abilityKeys[Math.floor(random() * abilityKeys.length)] : undefined
   return {
-    ability, roster, stage, indoor, name: indoor && stage === 4 ? '隔离区监工' : waveNames[stage], weather: event === 'blood' ? 4 : stage,
+    ability, roster, pods, stage, indoor, name: indoor && stage === 4 ? '隔离区监工' : waveNames[stage], weather: event === 'blood' ? 4 : stage,
     event, description: events[event], bounty: event === 'blood' || event === 'drought' ? 2 : 1,
     limit: endless ? Math.min(14, 7 + cycle) : stage === waves.length - 1 ? pacing.finalLimit : Infinity,
     speed: Math.min(1.65, (1 + cycle * .09) * (event === 'blood' ? 1.15 : 1)),

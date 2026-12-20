@@ -12,7 +12,7 @@ import { Weather } from './weather'
 import { backgrounds, podUrl, drumUrl, drumHalfWidth, fuelDrum } from './map-art'
 import { pacing } from './config/waves'
 import { acidAttack } from './config/enemies'
-import { labPods, type MapId } from './config/maps'
+import type { MapId } from './config/maps'
 import { enemyTypes, type Enemy, type Game, type Position, type Barrel, type ShotTarget } from './game'
 import { EnemyArt, enemyImages, mouthHeight, shieldUrl, type EnemySprite } from './enemy-art'
 import { createWeapons, weaponImages, muzzleUrl, createMuzzleFlash } from './weapon-art'
@@ -44,8 +44,8 @@ export class Renderer {
   private readonly spareBodies: EnemySprite[] = []
   private readonly spareShields: EnemySprite[] = []
   private map: MapId = 'quarry'
-  private readonly pods = labPods.lanes.map(lane => ({
-    lane,
+  private readonly pods = [-1, 1].map(side => ({
+    side,
     views: [this.enemies, this.scopedEnemies].map(layer => {
       const view = layer.addChild(new Sprite(Assets.get<Texture>(podUrl)))
       view.anchor.set(.5, 1)
@@ -201,10 +201,21 @@ export class Renderer {
     const laneWidth = Math.min(this.width * .36, this.height * .68)
     const farWidth = Math.min(laneWidth * .48, Math.max(laneWidth * .23, this.height * .125))
     const depth = 1 / (1 - progress * .88)
+    const width = farWidth + (laneWidth - farWidth) * progress
+    let offset = 0
+    let floor = 0
+    // 只有实验室需要把侧方位置对齐培养舱，其他地图共用远端收束的道路透视。
+    if (this.map === 'lab') {
+      const edge = Math.max(0, (Math.abs(lane) - .48) / .52)
+      const merge = Math.max(0, Math.min(1, (.58 - progress) / .3))
+      const extra = Math.max(0, laneWidth * .65 - width)
+      offset = Math.sign(lane) * edge * extra * merge * merge * (3 - 2 * merge)
+      floor = .03 * Math.min(1, progress / .17) * Math.min(1, (1 - progress) / .55)
+    }
     return {
-      x: this.width * .51 + lane * (farWidth + (laneWidth - farWidth) * progress),
-      y: this.height * .56 + this.height * .38 * (depth - 1) / (1 / .12 - 1),
-      h: this.height * (.055 + .048 * depth),
+      x: this.width * .51 + lane * width + offset,
+      y: this.height * (.56 + floor) + this.height * .38 * (depth - 1) / (1 / .12 - 1),
+      h: this.height * (.055 + .048 * depth + floor * .36),
     }
   }
 
@@ -223,11 +234,12 @@ export class Renderer {
   }
 
   private drawStreet(game: Game, light: Lighting, motion: boolean) {
-    for (const { lane, views } of this.pods) {
+    const entrance = game.pendingPods?.path[0]
+    for (const { side, views } of this.pods) {
       for (const view of views) {
         view.visible = game.podWarning
-        if (!view.visible) continue
-        const { x, y, h } = this.project({ lane, progress: labPods.progress })
+        if (!view.visible || !entrance) continue
+        const { x, y, h } = this.project({ lane: side * entrance[1], progress: entrance[0] })
         view.position.set(x, y)
         view.scale.set(h * 1.24 / view.texture.height)
       }
@@ -408,10 +420,12 @@ export class Renderer {
       const originY = start.y - start.h * enemyTypes.spitter.height * mouthHeight(1)
       this.effects.spit(originX, originY, end.x, this.height * .89, this.height * .16, t, motion, this.lowQuality)
     }
-    if (motion && game.map === 'lab' && game.rushUntil > game.elapsed) {
+    if (motion && game.openedPods && game.rushUntil > game.elapsed) {
       const age = game.elapsed - (game.rushUntil - pacing.rushDuration)
-      for (const lane of labPods.lanes) {
-        const { x, y, h } = this.project({ lane, progress: labPods.progress })
+      const [progress, distance] = game.openedPods[0]
+      for (const { side } of this.pods) {
+        const lane = side * distance
+        const { x, y, h } = this.project({ lane, progress })
         this.effects.shatter(x, y, h, lane, age, this.lowQuality)
       }
     }

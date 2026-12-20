@@ -346,6 +346,11 @@ test('培养舱提前预警，从两侧释放预告中的敌人，首领和人�
     for (let i = 0; i < (mode === 'campaign' ? 5 : 100); i++) {
       const plan = planWave(mode, i, seeded(), 'lab')
       assert.deepEqual(plan.roster.slice(plan.rush, plan.rush + 2), ['screamer', 'spitter'])
+      assert.equal(plan.pods.length, 2)
+      for (const { start } of plan.pods) {
+        assert.ok(start + 1 < plan.roster.length)
+        assert.ok(!plan.roster.slice(start, start + 2).includes('boss'))
+      }
       assert.equal(plan.roster.includes('boss'), i % 5 === 4)
       assert.ok(plan.roster.length <= 60)
     }
@@ -518,4 +523,75 @@ test('城市无尽按 60 Hz 推进一小时，历史记录和场上对象保持�
     else if (target) game.shoot(target, true)
   }
   assert.ok(game.wave >= 100)
+})
+
+test('战役与无尽均从远端出怪，普通敌人横移受避让速度限制', () => {
+  for (const mode of ['campaign', 'endless']) {
+    for (const map of ['quarry', 'forest', 'city', 'hospital']) {
+      const game = new Game(seeded(), mode, map)
+      game.startWave()
+      const seen = new Map()
+      for (let i = 0; i < 220; i++) {
+        game.update(.05)
+        for (const enemy of game.enemies) {
+          const last = seen.get(enemy)
+          if (last === undefined) {
+            assert.ok(enemy.progress < .01, map)
+            assert.equal(enemy.approach, undefined)
+          } else {
+            assert.ok(Math.abs(enemy.lane - last) <= .22 * .05 + 1e-9, map)
+          }
+          seen.set(enemy, enemy.lane)
+        }
+      }
+      assert.ok(seen.size >= 4)
+      const before = game.enemies.map(e => [e.lane, e.progress])
+      assert.ok(game.freeze())
+      game.update(3)
+      assert.deepEqual(game.enemies.map(e => [e.lane, e.progress]), before)
+    }
+  }
+})
+
+test('实验室两次预警使用不同深度，同一波的两组舱均按名单出场', () => {
+  const game = new Game(seeded(), 'campaign', 'lab')
+  game.startWave()
+  const warnings = []
+  const released = []
+  for (let i = 0; i < 800 && released.length < 4; i++) {
+    const pending = game.pendingPods
+    const count = game.enemies.length
+    game.update(.025)
+    if (!pending && game.podWarning) {
+      assert.equal(game.warningSeconds, 2)
+      warnings.push(game.elapsed)
+    }
+    if (game.enemies.length === count) continue
+    const enemy = game.enemies.at(-1)
+    if (!enemy.approach) continue
+    const pair = Math.floor(released.length / 2)
+    assert.ok(game.elapsed - warnings[pair] >= 1.99)
+    assert.equal(enemy.kind, game.plan.roster[enemy.id])
+    assert.equal(Math.sign(enemy.lane), released.length % 2 ? 1 : -1)
+    assert.equal(enemy.approach, game.openedPods)
+    released.push(enemy.approach[0][0])
+  }
+  assert.deepEqual(released, [.27, .27, .13, .13])
+})
+
+test('五张地图的战役可完整结算，培养舱不替换首领或增加人数', () => {
+  for (const map of ['quarry', 'forest', 'city', 'hospital', 'lab']) {
+    const game = new Game(seeded(), 'campaign', map)
+    game.startWave()
+    let count = 0
+    for (let i = 0; i < 5; i++) {
+      count += game.plan.roster.length
+      assert.equal(game.plan.roster.filter(k => k === 'boss').length, Number(i === 4))
+      clear(game)
+      game.buy(2)
+      game.nextWave()
+    }
+    assert.equal(game.phase, 'won')
+    assert.equal(game.totals.kills, count)
+  }
 })
