@@ -3,6 +3,8 @@ import { podWarningTime, lampDuration, lampCooldown, type Approach, type MapId }
 import { weapons, shotgunIndex, scatter } from './config/weapons.ts'
 import { acidAttack, enemyTypes, attackSeconds, type EnemyKind } from './config/enemies.ts'
 import { upgrades, upgradeEffect, campaignUpgradeLevel, repairCost, repairAmount, obstacleStart, type Upgrade } from './config/upgrades.ts'
+import { dailyChallenge, dailyRandom, type Challenge } from './challenges.ts'
+import { RapidRun, rapidDuration, rapidChain, rapidMultiplier, bossBonus } from './rapid.ts'
 import { planWave, type Mode } from './endless.ts'
 import { perks, items, type Perk, type Item } from './config/perks.ts'
 import { totalWaves, pacing } from './config/waves.ts'
@@ -88,13 +90,14 @@ export class Game {
   acid: (Position & { age: number })[] = []
   get blackout() { return this.map === 'hospital' && this.elapsed % 12 >= 8 && !this.light }
   get pendingPods() {
+    if (this.rapid) return this.rapid.pending
     return this.map === 'lab' ? this.plan.pods.find(pair => pair.start === this.spawned) : undefined
   }
   get podWarning() {
     return (this.phase === 'playing' || this.phase === 'paused') && !!this.pendingPods
   }
   openedPods?: Approach
-  get warningSeconds() { return Math.max(0, Math.ceil(this.nextSpawn)) }
+  get warningSeconds() { return this.rapid?.warning ?? Math.max(0, Math.ceil(this.nextSpawn)) }
   get chargingSpitters() { return this.enemies.filter(e => e.kind === 'spitter' && e.death === null && e.progress >= acidAttack.stop).length }
 
   illuminate() {
@@ -115,6 +118,7 @@ export class Game {
     return Math.min(1, Math.max(0, (enemy.progress - .15) / .2))
   }
 
+  readonly rapid?: RapidRun
   readonly mode: Mode
   get endless() { return this.mode === 'endless' }
   plan: ReturnType<typeof planWave>
@@ -191,13 +195,14 @@ export class Game {
     return true
   }
 
-  freezeReady = true
+  freezes = 1
+  get freezeReady() { return this.freezes > 0 && this.frozen <= 0 }
   frozen = 0
   get boss() { return this.enemies.find(e => e.kind === 'boss' && e.death === null) }
 
   freeze() {
     if (this.phase !== 'playing' || !this.freezeReady || !this.enemies.some(e => e.death === null)) return false
-    this.freezeReady = false
+    this.freezes--
     this.frozen = freezeDuration
     if (this.rank('reserves')) {
       this.reloading = 0
@@ -236,15 +241,30 @@ export class Game {
   private streakTime = 0
   private readonly random: () => number
 
-  constructor(random = Math.random, mode: Mode = 'campaign', map: MapId = 'quarry') {
+  constructor(random = Math.random, mode: Mode = 'campaign', map: MapId = 'quarry',
+    challenge: Challenge = 'standard', date?: Date) {
+    const daily = mode === 'rapid' && challenge === 'daily' ? dailyChallenge(date) : undefined
+    if (daily) {
+      map = daily.map
+      random = dailyRandom(daily.seed)
+    }
     this.map = map
     this.mode = mode
+    if (mode === 'rapid') {
+      this.rapid = new RapidRun(random, challenge, daily?.date ?? '')
+      if (challenge === 'shotgun') {
+        this.unlocked.fill(false)
+        this.unlocked[shotgunIndex] = true
+        this.weaponIndex = shotgunIndex
+      } else this.unlocked.fill(true)
+      this.inventory = { grenade: 2, barrier: 1 }
+    }
     this.plan = planWave(mode, 0, random, map)
     this.random = random
   }
 
   // 随机选择路线，优先选远处敌人较少的。监工固定走中间。
-  private enter(kind: EnemyKind) {
+  private enter(kind: EnemyKind, path?: Approach, direction = 0) {
     const candidates = this.map === 'lab' ? [-.32, -.16, 0, .16, .32] : [-.94, -.63, -.32, 0, .32, .63, .94]
     let lane = 0
     let best = -Infinity
@@ -262,8 +282,8 @@ export class Game {
       }
     }
     const pair = kind === 'boss' ? undefined : this.plan.pods.find(p => this.spawned === p.start || this.spawned === p.start + 1)
-    const approach = pair?.path
-    const side = pair ? (this.spawned === pair.start ? -1 : 1) : 0
+    const approach = path ?? pair?.path
+    const side = pair ? (this.spawned === pair.start ? -1 : 1) : direction
     if (approach) lane = side * approach[0][1]
     const destination = approach ? side * approach[approach.length - 1][1] : lane * .8
     const hp = kind === 'boss' ? this.plan.bossHp : enemyTypes[kind].hp
@@ -300,9 +320,11 @@ export class Game {
     enemy.lane = Math.max(-1, Math.min(1, enemy.lane + Math.max(-limit, Math.min(limit, steer)) * dt))
   }
 
-  get streakFraction() { return this.streakTime / streakWindow }
+  get streakFraction() { return this.streakTime / (this.rapid ? rapidChain : streakWindow) }
+  get multiplier() { return this.rapid ? rapidMultiplier(this.streak) : 1 }
   get weapon() {
     const base = weapons[this.weaponIndex]
+    if (this.rapid?.boost === 'fire') return { ...base, recover: base.recover / 1.5 }
     if (!this.endless) return base
     return { ...base, capacity: this.capacity(this.weaponIndex),
       recover: base.recover * (1 - .12 * this.rank('rapid')) * (this.rank('frenzy') && this.streak >= 3 ? .8 : 1),
@@ -311,7 +333,7 @@ export class Game {
   get ammo() { return this.magazines[this.weaponIndex] }
   // 只统计已经出场的敌人。remainingEnemies 还包括尚未出场的。
   get livingEnemies() { return this.spawned - this.waveStats.kills - this.detonated }
-  get remainingEnemies() { return this.plan.roster.length - this.waveStats.kills - this.detonated }
+  get remainingEnemies() { return this.rapid ? this.livingEnemies : this.plan.roster.length - this.waveStats.kills - this.detonated }
 
   startWave() {
     if (this.phase !== 'ready') return
@@ -334,7 +356,7 @@ export class Game {
     })) : []
     this.waveStats = emptyStats()
     this.impact = 0
-    this.freezeReady = true
+    this.freezes = this.rapid ? 2 : 1
     this.frozen = 0
     this.elapsed = this.rushUntil = 0
     this.impacts.length = 0
@@ -351,18 +373,19 @@ export class Game {
   // 推进 dt 秒。处理顺序不能随意调换：计时、出怪、敌人行动，最后结算本波。
   update(dt: number) {
     if (this.phase !== 'playing') return
+    if (this.rapid) dt = Math.min(dt, rapidDuration - this.rapid.time)
     this.impact = Math.max(0, this.impact - dt)
     this.recover = Math.max(0, this.recover - dt)
     // 敌人和连杀使用 worldDt，时停期间不走。玩家的动作仍使用 dt。
     const worldDt = Math.max(0, dt - this.frozen)
     this.frozen = Math.max(0, this.frozen - dt)
-    this.streakTime = Math.max(0, this.streakTime - worldDt)
+    this.streakTime -= worldDt
+    if (this.streakTime < 1e-8) this.streakTime = 0
     if (this.streakTime === 0) this.streak = 0
     if (this.reloading > 0) {
       this.reloading = Math.max(0, this.reloading - dt)
       if (this.reloading === 0) this.magazines[this.weaponIndex] = this.weapon.capacity
     }
-    const roster = this.plan.roster
     this.elapsed += worldDt
     this.light = Math.max(0, this.light - worldDt)
     this.cooldown = Math.max(0, this.cooldown - worldDt)
@@ -374,24 +397,26 @@ export class Game {
       this.damageFence({ kind: 'spitter', lane: drop.lane })
       return false
     })
-    this.nextSpawn -= worldDt
-    // 提前清空场上敌人时，缩短下一个敌人的等待时间。
-    const living = this.livingEnemies
-    if (this.spawned && !living && !this.podWarning) this.nextSpawn = Math.min(this.nextSpawn, this.wave < 2 ? pacing.earlyWait : pacing.lateWait)
-    // 达到本波存活上限时暂缓出怪，给玩家喘息的机会。
-    const crowded = living >= this.plan.limit
-    if (worldDt > 0 && !crowded && this.spawned < roster.length && this.nextSpawn <= 0) {
-      const rush = this.plan.rush
-      const opening = this.pendingPods
-      if (opening || this.spawned === rush) {
-        this.openedPods = opening?.path
-        this.rushUntil = this.elapsed + pacing.rushDuration
+    if (this.rapid) {
+      const previousDrops = this.rapid.drops
+      this.rapid.advance(dt, worldDt, this.map, this.livingEnemies, (kind, path, side) => {
+        if (path) {
+          this.openedPods = path
+          this.rushUntil = this.elapsed + pacing.rushDuration
+        }
+        this.enter(kind, path, side)
+      })
+      if (previousDrops !== this.rapid.drops) {
+        const supply = this.rapid.supplies[this.rapid.drops - 1]
+        if (supply === 'repair' && this.health > 0) this.health = Math.min(this.maxHealth, this.health + 20)
+        if (supply === 'ammo') {
+          this.reloading = 0
+          this.magazines = weapons.map((_, i) => this.capacity(i))
+        }
       }
-      this.enter(roster[this.spawned])
-      const grouped = opening || (this.spawned > rush && this.spawned < rush + this.plan.size)
-      const gap = grouped ? pacing.rushGap : this.plan.gap(this.spawned)
-      this.nextSpawn = this.podWarning ? podWarningTime : gap * (1 - pacing.jitter + this.random() * 2 * pacing.jitter)
-    }
+      this.plan.stage = this.plan.weather = this.rapid.stage
+      this.plan.name = this.rapid.name
+    } else this.spawnWave(worldDt)
     const screamers = this.enemies.filter(e => e.kind === 'screamer' && e.death === null)
     const leader = this.plan.ability === 'rally' ? this.boss : undefined
     for (const enemy of this.enemies) {
@@ -436,18 +461,19 @@ export class Game {
         }
       }
     }
-    // 尸体保留三秒。等最后一个敌人完全倒下，本波才结束。
+    // 尸体保留三秒。极速只判定时间和防线，其余模式等最后一个敌人倒下。
     this.enemies = this.enemies.filter(enemy => enemy.death === null || enemy.death < 3)
-    const cleared = this.health > 0 && !this.acid.length && this.spawned === roster.length
-      && this.enemies.every(enemy => enemy.death !== null && enemy.death >= 0.64)
+    const cleared = this.health > 0 && (this.rapid ? this.rapid.time >= rapidDuration
+      : !this.acid.length && this.spawned === this.plan.roster.length
+      && this.enemies.every(enemy => enemy.death !== null && enemy.death >= 0.64))
     if (this.health > 0 && !cleared) return
 
-    this.results.push({ ...this.waveStats, cleared, medal: !this.endless && cleared && this.challenge.met })
+    this.results.push({ ...this.waveStats, cleared, medal: this.mode === 'campaign' && cleared && this.challenge.met })
     if (this.endless && this.results.length > 5) this.results.shift()
     for (const key of ['kills', 'hits', 'shots', 'damage'] as const) this.totals[key] += this.waveStats[key]
     this.totals.bestStreak = Math.max(this.totals.bestStreak, this.waveStats.bestStreak)
     if (!cleared) this.phase = 'lost'
-    else if (!this.endless && this.wave + 1 === totalWaves) this.phase = 'won'
+    else if (this.rapid || (!this.endless && this.wave + 1 === totalWaves)) this.phase = 'won'
     else {
       this.nextPlan = planWave(this.mode, this.wave + 1, this.random, this.map)
       if (this.endless) {
@@ -457,6 +483,28 @@ export class Game {
       }
       this.credits += waveBonus
       this.phase = 'shop'
+    }
+  }
+
+  private spawnWave(worldDt: number) {
+    const roster = this.plan.roster
+    this.nextSpawn -= worldDt
+    // 提前清空场上敌人时，缩短下一个敌人的等待时间。
+    const living = this.livingEnemies
+    if (this.spawned && !living && !this.podWarning) this.nextSpawn = Math.min(this.nextSpawn, this.wave < 2 ? pacing.earlyWait : pacing.lateWait)
+    // 达到本波存活上限时暂缓出怪，给玩家喘息的机会。
+    const crowded = living >= this.plan.limit
+    if (worldDt > 0 && !crowded && this.spawned < roster.length && this.nextSpawn <= 0) {
+      const rush = this.plan.rush
+      const opening = this.pendingPods
+      if (opening || this.spawned === rush) {
+        this.openedPods = opening?.path
+        this.rushUntil = this.elapsed + pacing.rushDuration
+      }
+      this.enter(roster[this.spawned])
+      const grouped = opening || (this.spawned > rush && this.spawned < rush + this.plan.size)
+      const gap = grouped ? pacing.rushGap : this.plan.gap(this.spawned)
+      this.nextSpawn = this.podWarning ? podWarningTime : gap * (1 - pacing.jitter + this.random() * 2 * pacing.jitter)
     }
   }
 
@@ -510,7 +558,7 @@ export class Game {
     if (this.ammo === 0) return 'empty'
     this.pelletResults.length = 0
     this.waveStats.shots++
-    this.magazines[this.weaponIndex] -= 1
+    if (this.rapid?.boost !== 'ammo') this.magazines[this.weaponIndex] -= 1
     this.recover = this.weapon.recover
     const targets: ShotTarget[] = [{ enemy, head, barrel }]
     if (this.weaponIndex === shotgunIndex) targets.push(...extra.slice(0, scatter.length - 1))
@@ -540,14 +588,14 @@ export class Game {
       return 'barrel'
     }
     if (!enemy || enemy.death !== null || !this.visibility(enemy)) return 'miss'
-    if (enemy.shield && !head) {
+    if (enemy.shield && !head && this.rapid?.boost !== 'pierce') {
       enemy.shield = Math.max(0, enemy.shield - (this.weaponIndex === 2 ? 4 : this.weapon.damage))
       enemy.hit = .2
       return enemy.shield ? 'shield' : 'break'
     }
     const shatter = this.rank('shatter') && (this.lastHit === enemy || enemy.chilled > 0)
     this.lastHit = enemy
-    if (this.rank('ice')) enemy.chilled = 2
+    if (this.rank('ice') || this.rapid?.boost === 'ice') enemy.chilled = 2
     if (head && this.frozen > 0 && this.rank('time')) {
       const bonus = Math.min(.3, 2 - this.extension)
       this.extension += bonus
@@ -574,10 +622,19 @@ export class Game {
       if (this.rank('medic')) this.barrier += 4 - restored
     }
     this.waveStats.bestStreak = Math.max(this.waveStats.bestStreak, this.streak)
-    this.streakTime = streakWindow
+    this.streakTime = this.rapid ? rapidChain : streakWindow
     const reward = enemyTypes[enemy.kind].bounty + (head ? criticalBonus : 0)
-    this.score += reward + Math.min((this.streak - 1) * streakBonusStep, maxStreakBonus)
-    this.credits += reward * this.plan.bounty
+    if (this.rapid) {
+      if (head) this.rapid.headKills++
+      this.score += this.rapid.killScore(reward, head, this.streak)
+      if (enemy.kind === 'boss') {
+        this.rapid.bossKilled = true
+        this.score += bossBonus
+      }
+    } else {
+      this.score += reward + Math.min((this.streak - 1) * streakBonusStep, maxStreakBonus)
+      this.credits += reward * this.plan.bounty
+    }
     if (enemy.kind === 'bomber') this.explode(enemy, false)
     return head ? 'critical' : 'kill'
   }

@@ -1,5 +1,7 @@
 // 生涯记录、勋章和结算战报。
 import { accuracy, medals, waveNames, type Game } from './game'
+import { challenges, rapidMedals } from './challenges'
+import { bossBonus, rapidGrade } from './rapid'
 import { maps } from './config/maps'
 import type { Records } from './records'
 
@@ -21,6 +23,14 @@ export function drawCollection(title: HTMLElement, list: HTMLElement, career: Re
   medals.forEach(({ name, goal }, i) => line(list, name, `第 ${i + 1} 波 · ${goal}`, career.earned[i]))
 }
 
+export function rapidCollection(container: HTMLElement, records: Records) {
+  const summary = document.createElement('summary')
+  const count = rapidMedals.filter(medal => records.hasRapidMedal(medal.id)).length
+  summary.textContent = `极速勋章　${count} / ${rapidMedals.length}`
+  container.replaceChildren(summary)
+  for (const medal of rapidMedals) line(container, medal.name, medal.goal, records.hasRapidMedal(medal.id))
+}
+
 export function reportCard(game: Game, { career, bestWave }: Records) {
   const card = document.createElement('div')
   card.className = 'report-card'
@@ -28,13 +38,17 @@ export function reportCard(game: Game, { career, bestWave }: Records) {
   const map = maps.find(entry => entry.id === game.map)!
   const location = document.createElement('p')
   location.className = 'career-note'
-  location.textContent = `${map.name} · ${game.endless ? '无尽生存' : '战役通关 ' + career.cleared + ' / ' + maps.length}`
+  location.textContent = game.rapid ? `${map.name} · ${challenges[game.rapid.challenge].name} · ${Math.floor(game.rapid.time)} 秒` :
+    `${map.name} · ${game.endless ? '无尽生存' : '战役通关 ' + career.cleared + ' / ' + maps.length}`
   card.append(location)
   const metrics = document.createElement('div')
   metrics.className = 'report-metrics'
   for (const [label, value] of [
-    ['击退', totals.kills], ['命中率', accuracy(totals) + '%'], ['最高连杀', totals.bestStreak],
-    game.endless ? ['守住波次', game.wave] : ['本局勋章', game.results.filter(w => w.medal).length + '/' + medals.length],
+    ['击退', totals.kills], game.rapid
+      ? ['爆头率', (totals.kills ? Math.floor(100 * game.rapid.headKills / totals.kills) : 0) + '%']
+      : ['命中率', accuracy(totals) + '%'],
+    ['最高连杀', totals.bestStreak],
+    game.rapid ? ['剩余防线', game.health + '%'] : game.endless ? ['守住波次', game.wave] : ['本局勋章', game.results.filter(w => w.medal).length + '/' + medals.length],
   ]) {
     const cell = document.createElement('div')
     cell.textContent = String(label)
@@ -44,6 +58,12 @@ export function reportCard(game: Game, { career, bestWave }: Records) {
     metrics.append(cell)
   }
   card.append(metrics)
+  if (game.rapid) {
+    const { bossKilled, headKills } = game.rapid
+    line(card, `评级　${rapidGrade(game.score)}`, `爆头击杀 ${headKills} · ${bossKilled ? '击退监工 +' + bossBonus : '未击退监工'}`, true)
+    if (game.rapid.newMedals.length) line(card, '新勋章', game.rapid.newMedals.join(' · '), true)
+    return card
+  }
   game.results.forEach((w, i) => {
     if (game.endless) {
       const number = game.wave + 2 - game.results.length + i

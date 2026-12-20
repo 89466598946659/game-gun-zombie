@@ -588,3 +588,73 @@ kbd { background: #15232d; box-shadow: inset 0 -2px #080e1480; }
   #arsenal h4 { margin: 5px 0 1px; }
   #arsenal p { min-height: 2lh; }
 }
+
+/* 极速防守 */
+.modes { display: flex; gap: 10px; }
+.modes #endless { margin: 0; }
+#rapid { background: linear-gradient(110deg,#361d1bfa,#51231cee); border-color: #e37852; color: #ffe6cc; width: 190px; font-size: 18px; }
+#rapid span { color: #ff986d; font: bold 16px var(--mono); }
+#rapid:hover { background: #753120; }
+#random-map { margin: 0 0 18px; }
+#multiplier { color: #ffe299; font-family: var(--mono); }
+#wave.critical { color: #ff775e; }
+.final-seconds::before {
+  content: ''; pointer-events: none; position: absolute; inset: 0; z-index: 1;
+  box-shadow: inset 0 0 32px #ff452c80;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .final-seconds::before { animation: final-pulse 1s infinite alternate; }
+  @keyframes final-pulse { to { opacity: .35; } }
+}
+@media (max-width: 900px) {
+  .modes :is(#deploy,#endless,#rapid) { flex: 1; width: auto; min-width: 0; padding-inline: 10px; font-size: 15px; }
+  .modes .primary span { margin-left: 6px; }
+}
+@media (max-width: 540px) {
+  .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .modes :is(#deploy,#endless,#rapid) { min-height: 44px; }
+  #rapid { grid-column: 1 / -1; }
+  #random-map { width: 100%; }
+  [data-mode=rapid] #wave { font-size: clamp(17px, 5vw, 22px); }
+  [data-mode=rapid] #record-label { display: none; }
+  [data-mode=rapid] #record::before { content: '最高 '; }
+  [data-mode=rapid] #combo { white-space: nowrap; }
+}
+@media (max-width: 730px) {
+  [data-mode=rapid]:not([data-phase=playing]) #diagnostics { display: none; }
+}
+
+/* 极速挑战与独立勋章 */
+#challenges { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 18px 0 10px; }
+#challenges button { min-height: 42px; font-weight: 700; font-size: 14px; }
+#challenges [aria-pressed=true] { color: var(--signal); background: #153744; border-color: #5595a6; box-shadow: inset 0 -2px var(--signal); }
+#rapid-medals { font-size: 13px; margin-top: 16px; border-top: 1px solid #385362; }
+#rapid-medals summary { cursor: pointer; color: var(--signal); padding: 14px 0 4px; }
+#maps.daily { grid-template-columns: 1fr; }
+#maps.daily button { grid-template-columns: 42% 1fr; align-content: center; padding: 0; }
+#maps.daily img { grid-row: 1 / 4; height: 100%; max-height: 220px; margin: 0; }
+#maps.daily small { align-self: end; }
+#maps.daily strong { align-self: center; }
+@media (max-width: 680px) {
+  #challenges { grid-template-columns: 1fr 1fr; }
+  #challenges button { font-size: 13px; }
+  #maps.daily button { grid-template-columns: 1fr; }
+  #maps.daily img { grid-row: auto; aspect-ratio: 2.6; }
+}
+@media (min-width: 541px) and (max-height: 520px) {
+  #route.rapid-route { padding: 12px 16px; }
+  .rapid-route .eyebrow { display: none; }
+  #route.rapid-route h2 { margin: 0; }
+  #challenges { grid-template-columns: repeat(4, 1fr); margin: 10px 0 6px; }
+  #challenges button { min-height: 36px; }
+  .rapid-route #route-note { margin-bottom: 8px; }
+  #maps.daily button { grid-template-columns: 32% 1fr; }
+  #maps.daily img { grid-row: 1 / 4; max-height: 115px; }
+  #rapid-medals { margin-top: 8px; }
+}
+@media (max-width: 360px) {
+  [data-mode=rapid] .shopping .panel-copy,
+  [data-mode=rapid] .career-note { margin: 5px 0; }
+  [data-mode=rapid] .report-metrics { margin-bottom: 4px; }
+  [data-mode=rapid] .shopping .home { margin-top: 5px; min-height: 40px; }
+}

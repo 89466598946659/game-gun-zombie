@@ -3,7 +3,7 @@ import { enemyTypes, type EnemyKind } from './config/enemies.ts'
 
 import { approaches, type Approach, type MapId } from './config/maps.ts'
 
-export type Mode = 'campaign' | 'endless'
+export type Mode = 'campaign' | 'endless' | 'rapid'
 export const abilities = {
   armor: { name: '铁甲', detail: '前 12 点伤害由护甲吸收' },
   rally: { name: '号令', detail: '附近敌人移速提高 35%' },
@@ -22,12 +22,22 @@ const pool = ['sprint', 'armor', 'blood', 'drought', 'calm'] as const
 
 // 提前生成下一波，商店重绘与重抽强化都不会改变预告。
 export function planWave(mode: Mode, wave: number, random: () => number, map: MapId = 'quarry') {
+  const indoor = map === 'hospital' || map === 'lab'
+  const roster: EnemyKind[] = []
+  const pods: { start: number; path: Approach }[] = []
+  if (mode === 'rapid') {
+    // 极速模式按时间生成增援，不使用固定波次名单。
+    return {
+      ability: abilityKeys[Math.floor(random() * abilityKeys.length)], roster, pods, stage: 0, indoor,
+      name: '极速防守', weather: 0, event: 'normal' as const, description: '守住 90 秒',
+      bounty: 0, limit: 14, speed: 1, bossHp: enemyTypes.boss.hp, rush: -1, size: 0, gap: () => 0,
+    }
+  }
   const endless = mode === 'endless'
   const stage = wave % waves.length
   const cycle = Math.floor(wave / waves.length)
   const event = endless && wave > 0 && stage !== waves.length - 1 ? pool[Math.floor(random() * pool.length)] : 'normal'
   const count = Math.ceil(Math.min(60, waves[stage].length + cycle * 5) * (event === 'calm' ? .75 : 1))
-  const roster: EnemyKind[] = []
   if (!endless || wave === 0) roster.push(...waves[stage])
   else for (let i = 0; i < count; i++) {
     const roll = random()
@@ -48,9 +58,7 @@ export function planWave(mode: Mode, wave: number, random: () => number, map: Ma
       for (let i = 0; i < extras; i++) roster.splice(2 + i * 4, 0, i % 2 ? 'runner' : 'walker')
     }
   }
-  const indoor = map === 'hospital' || map === 'lab'
   let rush = endless ? Math.floor(count * .45) : rushStart[stage]
-  const pods: { start: number; path: Approach }[] = []
   if (indoor) {
     for (let i = 0; i < roster.length; i++) {
       if (roster[i] === 'boss') continue

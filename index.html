@@ -33,7 +33,7 @@
         <div id="boss" hidden><span id="boss-name"></span> <span id="boss-value"></span><progress id="boss-health" aria-label="监工生命值"></progress></div>
         <div id="combat" hidden>
           <div id="points">得分 <b id="score">0</b></div>
-          <div id="combo" hidden><strong id="streak"></strong> 连杀<progress id="chain" max="1" aria-label="连杀剩余时间"></progress></div>
+          <div id="combo" hidden><strong id="streak"></strong> 连杀 <b id="multiplier"></b><progress id="chain" max="1" aria-label="连杀剩余时间"></progress></div>
           <div id="floats"></div>
           <div id="intro" hidden></div>
         </div>
@@ -44,7 +44,7 @@
           <section class="panel" id="panel" aria-labelledby="panel-title">
             <p class="eyebrow"><span></span> 北区防线　/　OUTPOST 07</p>
             <h1 id="panel-title">第七哨站</h1>
-            <p class="panel-copy">每守住五波战役，沿路线解锁下一处哨站。</p>
+            <p class="panel-copy">守住五波解锁新哨站，或挑战 90 秒极速防守。</p>
             <div class="personal">战役最高分 <b id="home-best">0</b> 无尽纪录 <b id="home-wave">0</b> 波</div>
             <div class="archives">
               <button type="button" id="open-guide" aria-haspopup="dialog" hidden>战术图鉴 ↗</button>
@@ -55,8 +55,11 @@
               <progress id="loading-bar" aria-label="加载进度" max="100" value="0"></progress>
             </div>
             <button id="retry" type="button" class="primary" hidden>重新加载 ↻</button>
-            <button type="button" class="primary" id="deploy" hidden disabled>正在加载 <span aria-hidden="true">↗</span></button>
-            <button type="button" class="primary" id="endless" hidden>无尽生存 <span>∞</span></button>
+            <div class="modes">
+              <button type="button" class="primary" id="deploy" hidden disabled>正在加载 <span aria-hidden="true">↗</span></button>
+              <button type="button" class="primary" id="endless" hidden>无尽生存 <span>∞</span></button>
+              <button type="button" class="primary" id="rapid" hidden>极速防守 <span>90s</span></button>
+            </div>
           </section>
         </div>
         <div id="gear" hidden>
@@ -70,14 +73,14 @@
         </div>
       </section>
       <section class="hud" aria-label="游戏状态">
-        <div class="metric"><p>波次</p><strong id="wave">01</strong><span class="dim" id="limit"> / 05</span><span class="metric-note" id="remaining" hidden></span><div class="segments" id="segments" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div></div>
+        <div class="metric"><p id="wave-label">波次</p><strong id="wave">01</strong><span class="dim" id="limit"> / 05</span><span class="metric-note" id="remaining" hidden></span><div class="segments" id="segments" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div></div>
         <div class="metric"><p>防线完整度</p><strong id="health">100</strong><span class="dim" id="health-unit">%</span><progress id="health-bar" max="100" value="100" aria-label="防线完整度"></progress></div>
         <div class="metric"><p id="weapon">巡逻卡宾枪</p><strong id="ammo">10</strong><span class="dim" id="magazine"> / 10</span><span class="metric-note" id="ammo-note">弹匣</span><progress id="reload-bar" aria-label="换弹进度" max="1" hidden></progress></div>
-        <div class="metric"><p>补给点</p><strong id="credits">0</strong><span class="metric-note"><span id="record-label">最高分</span> <span id="record">0</span></span></div>
+        <div class="metric"><p id="credits-label">补给点</p><strong id="credits">0</strong><span class="metric-note"><span id="record-label">最高分</span> <span id="record">0</span></span></div>
       </section>
       <footer class="controls">
         <span class="desktop-hint"><kbd>鼠标</kbd> 瞄准 <kbd>左键</kbd> 射击 <kbd>右键</kbd> 开镜 <kbd>R</kbd> 换弹 <kbd>1–4 / 滚轮</kbd> 切枪 <kbd>空格</kbd> 时停</span>
-        <span class="touch-hint">轻触目标射击 · 解锁其他武器后可点按切枪</span>
+        <span class="touch-hint">轻触目标射击 · 多把武器可用时点按切枪</span>
         <span class="footer-tag">OUTPOST DEFENSE</span>
       </footer>
       <dialog id="guide" aria-label="战术图鉴">
@@ -129,8 +132,11 @@
         <form method="dialog"><button class="small-button" type="submit">返回首页</button></form>
         <p class="eyebrow"><span></span> OUTPOST　/　07</p>
         <h2 id="route-title"></h2>
+        <div id="challenges" role="group" aria-label="极速玩法" hidden></div>
         <p id="route-note"></p>
+        <button id="random-map" class="primary" type="button" hidden>随机部署 <span>↗</span></button>
         <div id="maps"></div>
+        <details id="rapid-medals" hidden></details>
       </dialog>
       <dialog id="preferences" aria-labelledby="settings-title">
         <form method="dialog">

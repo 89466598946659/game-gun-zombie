@@ -1,5 +1,6 @@
+import { rapidMedals, type Challenge } from './challenges.ts'
 import { medals } from './config/gameplay.ts'
-import { maps } from './config/maps.ts'
+import { maps, type MapId } from './config/maps.ts'
 import type { Game, WaveResult } from './game.ts'
 
 const scoreKey = 'outpost-07.high-score'
@@ -38,6 +39,19 @@ export function createRecords(store: Store = browserStore) {
   let best = counter(Number(read(store, scoreKey)))
   let bestWave = counter(Number(read(store, waveKey)))
   const career = readCareer(store)
+  const medalKey = 'outpost-07.rapid-medals'
+  const earned = new Set((read(store, medalKey) ?? '').split(',').filter(Boolean))
+  const rapidScores = new Map<string, number>()
+  function rapidKey(id: MapId, challenge: Challenge, date: string) {
+    if (challenge === 'daily') return 'outpost-07.rapid-daily.' + date
+    const prefix = challenge === 'standard' ? '' : challenge + '.'
+    return 'outpost-07.rapid-best.' + prefix + id
+  }
+  function rapidBest(id: MapId, challenge: Challenge = 'standard', date = '') {
+    const key = rapidKey(id, challenge, date)
+    if (!rapidScores.has(key)) rapidScores.set(key, counter(Number(read(store, key))))
+    return rapidScores.get(key)!
+  }
   const settled = new WeakSet<WaveResult>()
 
   function write(key: string, value: string) {
@@ -47,7 +61,7 @@ export function createRecords(store: Store = browserStore) {
   }
 
   function saveScore(game: Game) {
-    if (game.endless || counter(game.score) <= best) return
+    if (game.mode !== 'campaign' || counter(game.score) <= best) return
     best = game.score
     write(scoreKey, String(best))
   }
@@ -57,6 +71,21 @@ export function createRecords(store: Store = browserStore) {
     // 同一份战报即使被界面多次展示也只结算一次，不阻止旧波次回收。
     if (!result || settled.has(result)) return
     settled.add(result)
+    if (game.rapid) {
+      const { challenge, date, newMedals } = game.rapid
+      if (counter(game.score) > rapidBest(game.map, challenge, date)) {
+        const key = rapidKey(game.map, challenge, date)
+        rapidScores.set(key, game.score)
+        write(key, String(game.score))
+      }
+      for (const medal of rapidMedals) {
+        if (earned.has(medal.id) || !medal.met(game)) continue
+        earned.add(medal.id)
+        newMedals.push(medal.name)
+      }
+      if (newMedals.length) write(medalKey, [...earned].join(','))
+      return
+    }
     if (game.endless) {
       if (result.cleared && game.wave + 1 > bestWave) {
         bestWave = game.wave + 1
@@ -77,7 +106,8 @@ export function createRecords(store: Store = browserStore) {
     get best() { return best },
     get bestWave() { return bestWave },
     get career(): Readonly<typeof career> { return career },
-    saveScore, saveWave,
+    hasRapidMedal: (id: string) => earned.has(id),
+    saveScore, saveWave, rapidBest,
   }
 }
 
