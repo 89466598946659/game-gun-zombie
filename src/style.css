@@ -445,7 +445,7 @@ body { background: radial-gradient(ellipse at top, #192d3a, #080e14 78%); }
 .map-card:disabled small { color: #b0c0c9; }
 .map-card:not(:disabled):hover { box-shadow: inset 0 -2px var(--accent); }
 .shop button.equipped { box-shadow: inset 3px 0 var(--signal); }
-.shop .shotgun-preview::before {
+.shotgun-preview::before {
   content: ''; display: block; height: 100%; aspect-ratio: 900 / 512; margin-left: auto;
   background: var(--atlas) center top / 100% auto no-repeat,
     var(--atlas) center center / 100% auto no-repeat, var(--atlas) center bottom / 100% auto no-repeat;
@@ -472,18 +472,20 @@ kbd { background: #15232d; box-shadow: inset 0 -2px #080e1480; }
 #open-guide:hover { color: white; }
 #guide { width: min(900px, 96vw); max-height: 94dvh; padding: 0; background-color: var(--panel); color: #ebf4f6; border: 1px solid #44606e; }
 #guide form { display: flex; justify-content: space-between; align-items: center; padding: 16px 24px; border-bottom: 1px solid #34505c; }
-#guide h2 { font-size: 20px; letter-spacing: .1em; margin: 0; }
+.guide-switch { display: flex; gap: clamp(12px, 3vw, 28px); }
+.guide-switch button { padding: 6px 0; border: none; background: none; font-size: clamp(14px, 2vw, 19px); font-weight: bold; color: var(--muted); }
+.guide-switch button[aria-pressed=true] { color: var(--signal); box-shadow: inset 0 -2px var(--signal); }
 .guide-layout { display: grid; grid-template-columns: 155px 32% 1fr; gap: 22px; padding: 24px; }
 #roster { display: grid; gap: 5px; }
-#roster button { color: #b6cbd4; border: 1px solid transparent; background: #101f29; text-align: left; font-size: 14px; min-height: 44px; }
+#gun-list button, #roster button { color: #b6cbd4; border: 1px solid transparent; background: #101f29; text-align: left; font-size: 14px; min-height: 44px; }
 #roster button::before { content: attr(data-index); margin: 0 14px 0 8px; color: var(--muted); font: 12px var(--mono); }
-#roster button:hover { border-color: #578696; }
-#roster [aria-pressed=true] { color: var(--signal); background: #173642; box-shadow: inset 3px 0 var(--signal); }
+#gun-list button:hover, #roster button:hover { border-color: #578696; }
+#gun-list [aria-pressed=true], #roster [aria-pressed=true] { color: var(--signal); background: #173642; box-shadow: inset 3px 0 var(--signal); }
 .specimen { position: relative; display: grid; place-items: center; padding-bottom: 45px; background: radial-gradient(ellipse,#49738280,transparent 74%),linear-gradient(#06141a30,#06141a90); border: 1px solid #365462; }
 .specimen canvas { width: 100%; height: 340px; object-fit: contain; filter: drop-shadow(0 7px 6px #0009); }
 #guise { position: absolute; bottom: 10px; }
 #guide section { align-self: start; }
-#guide-role { color: var(--signal); font: bold 13px var(--mono); letter-spacing: .08em; }
+#gun-role, #guide-role { color: var(--signal); font: bold 13px var(--mono); letter-spacing: .08em; }
 #guide h3 { margin: 6px 0 16px; font-size: 32px; }
 #guide dl { display: flex; justify-content: space-between; padding: 12px 0; margin: 0; border-block: 1px solid #34505c; }
 #guide dt { color: var(--muted); font-size: 12px; }
@@ -526,7 +528,7 @@ kbd { background: #15232d; box-shadow: inset 0 -2px #080e1480; }
 }
 @media (min-width: 521px) and (max-height: 530px) {
   #guide form { padding: 5px 12px; }
-  #guide h2 { font-size: 16px; }
+  .guide-switch button { font-size: 14px; }
   .guide-layout { grid-template-columns: 17% 24% 1fr; gap: 12px; padding: 10px; }
   #roster { grid-column: auto; grid-template-columns: 1fr; gap: 2px; }
   #roster button { min-height: 33px; text-align: center; padding: 0; }
@@ -536,4 +538,53 @@ kbd { background: #15232d; box-shadow: inset 0 -2px #080e1480; }
   #guide dl { padding: 6px 0; }
   #guide h4 { margin: 8px 0 2px; }
   #guide p { font-size: 13px; line-height: 1.5; }
+}
+
+/* 枪械图鉴 */
+#arsenal { display: grid; grid-template-columns: 46% 1fr; gap: 22px; padding: 24px; }
+#gun-list { display: grid; grid-template-columns: repeat(4, 1fr); grid-column: 1 / -1; gap: 6px; }
+#gun-list button { text-align: center; padding: 0; }
+#gun-preview {
+  display: grid; align-self: center; overflow: hidden; border: 1px solid #365462;
+  background: radial-gradient(ellipse at 50% 65%, #44697788, transparent 72%), repeating-linear-gradient(130deg,#9adfff08 0 2px,transparent 2px 8px);
+}
+#gun-preview > * { width: 100%; display: block; aspect-ratio: 900 / 512; object-fit: contain; }
+#gun-preview .shotgun-preview::before { width: 100%; height: auto; }
+#arsenal section { display: block; }
+#arsenal dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px 4px; }
+#arsenal dl div { display: block; }
+#arsenal dd { font-size: clamp(14px, 1.65vw, 18px); margin-top: 4px; }
+#arsenal p { min-height: 2lh; }
+@media (max-width: 760px), (max-height: 530px) {
+  #arsenal { gap: 12px; padding: 12px; grid-template-columns: 39% 1fr; }
+  #gun-list button { font-size: 13px; min-height: 38px; }
+  #arsenal h3 { margin: 3px 0 8px; font-size: 22px; }
+  #arsenal dl { padding: 8px 0; gap: 6px; }
+  #arsenal h4 { margin: 10px 0 3px; }
+  #arsenal p { font-size: 13px; line-height: 1.5; margin: 0; }
+}
+@media (max-width: 520px) {
+  #arsenal { grid-template-columns: 1fr; }
+  #gun-list { grid-template-columns: repeat(2, 1fr); }
+  #gun-preview { justify-items: center; }
+  #gun-preview > * { width: min(100%, 34dvh); }
+  #arsenal p { min-height: 3lh; }
+}
+@media (min-width: 521px) and (max-height: 530px) {
+  #arsenal { padding: 8px 12px; gap: 8px 12px; }
+  #gun-role { float: right; margin-top: 6px; font-size: 11px; }
+  #arsenal h3 { margin: 0 0 4px; font-size: 19px; }
+  #arsenal dl { gap: 4px; padding: 5px 0; }
+  #arsenal dd { margin-top: 0; }
+  #arsenal h4 { margin: 5px 0 1px; font-size: 13px; }
+}
+@media (max-width: 360px) {
+  #arsenal { gap: 6px; padding: 8px; }
+  #gun-preview > * { width: min(100%, 30dvh); }
+  #gun-role { float: right; margin-top: 6px; font-size: 11px; }
+  #arsenal h3 { margin: 0; font-size: 18px; }
+  #arsenal dl { padding: 4px 0; gap: 4px; }
+  #arsenal dd { margin-top: 0; }
+  #arsenal h4 { margin: 5px 0 1px; }
+  #arsenal p { min-height: 2lh; }
 }

@@ -429,7 +429,7 @@ function mountGame(renderer: Renderer) {
       drawShop()
     } else if (game.phase === 'paused') {
       const resumeButton = drawPanel('暂停', game.endless ? buildSummary(game) : '准备好后继续防守。', '继续防守', togglePause)
-      const guideLink = makeButton('僵尸图鉴', openGuide, 'small-button home')
+      const guideLink = makeButton('战术图鉴', openGuide, 'small-button home')
       guideLink.setAttribute('aria-haspopup', 'dialog')
       resumeButton.after(guideLink, homeButton())
       resumeButton.focus()

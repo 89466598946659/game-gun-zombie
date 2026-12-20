@@ -47,7 +47,7 @@
             <p class="panel-copy">每守住五波战役，沿路线解锁下一处哨站。</p>
             <div class="personal">战役最高分 <b id="home-best">0</b> 无尽纪录 <b id="home-wave">0</b> 波</div>
             <div class="archives">
-              <button type="button" id="open-guide" aria-haspopup="dialog" hidden>僵尸图鉴 ↗</button>
+              <button type="button" id="open-guide" aria-haspopup="dialog" hidden>战术图鉴 ↗</button>
               <details id="career"><summary id="career-title">防守档案</summary><div id="collection"></div></details>
             </div>
             <div id="loading" role="status">
@@ -80,9 +80,15 @@
         <span class="touch-hint">轻触目标射击 · 解锁其他武器后可点按切枪</span>
         <span class="footer-tag">OUTPOST DEFENSE</span>
       </footer>
-      <dialog id="guide" aria-labelledby="guide-title">
-        <form method="dialog"><h2 id="guide-title">僵尸图鉴</h2><button class="small-button">关闭 ×</button></form>
-        <div class="guide-layout">
+      <dialog id="guide" aria-label="战术图鉴">
+        <form method="dialog">
+          <div class="guide-switch" role="group" aria-label="图鉴分类">
+            <button type="button" aria-controls="enemy-guide" aria-pressed="true">僵尸图鉴</button>
+            <button type="button" aria-controls="arsenal" aria-pressed="false">枪械图鉴</button>
+          </div>
+          <button class="small-button">关闭 ×</button>
+        </form>
+        <div class="guide-layout" id="enemy-guide">
           <div id="roster" role="group" aria-label="选择僵尸"></div>
           <div class="specimen">
             <canvas width="260" height="350" role="img"></canvas>
@@ -98,6 +104,24 @@
             </dl>
             <h4>行为特性</h4><p id="behavior"></p>
             <h4>应对策略</h4><p id="tactic"></p>
+          </section>
+        </div>
+        <div id="arsenal" hidden>
+          <div id="gun-list" role="group" aria-label="选择枪械"></div>
+          <div id="gun-preview"></div>
+          <section aria-live="polite">
+            <small id="gun-role"></small>
+            <h3></h3>
+            <dl>
+              <div><dt>基础伤害</dt><dd></dd></div>
+              <div><dt>弹匣容量</dt><dd></dd></div>
+              <div><dt>开镜倍率</dt><dd></dd></div>
+              <div><dt>射击间隔</dt><dd></dd></div>
+              <div><dt>换弹时间</dt><dd></dd></div>
+              <div><dt>解锁费用</dt><dd></dd></div>
+            </dl>
+            <h4>武器特性</h4><p id="gun-trait"></p>
+            <h4>实战建议</h4><p id="gun-tip"></p>
           </section>
         </div>
       </dialog>

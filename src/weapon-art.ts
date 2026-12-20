@@ -22,6 +22,21 @@ const designs = [
 
 export const weaponImages = designs.map(design => design.url)
 
+// 补给面板和图鉴共用静止姿势，霰弹枪的三层动作图由 CSS 叠放。
+export function weaponPreview(index: number) {
+  const { url, layered } = designs[index]
+  if (layered) {
+    const preview = document.createElement('span')
+    preview.className = 'shotgun-preview'
+    preview.style.setProperty('--atlas', `url("${url}")`)
+    return preview
+  }
+  const image = document.createElement('img')
+  image.src = url
+  image.alt = ''
+  return image
+}
+
 export function createWeapons() {
   return designs.map(({ url, x, y, layered }) => {
     const texture = Assets.get<Texture>(url)

@@ -1,6 +1,8 @@
 import { Assets, type Texture } from 'pixi.js'
 import { enemyTypes, attackSeconds, type EnemyKind } from './config/enemies'
 import { atlasFrames, enemyImages, shieldUrl } from './enemy-art'
+import { weapons, scatter, shotgunIndex } from './config/weapons'
+import { weaponPreview } from './weapon-art'
 
 const entries = {
   walker: ['普通僵尸', '近战', '沿路缓慢逼近，抵达围栏后会连续攻击。成群靠近时，前排会挡住后面的目标。', '用卡宾枪瞄准头部，一发就能击倒。跑者冲上来时，先转火跑者。'],
@@ -37,7 +39,20 @@ function portrait(canvas: HTMLCanvasElement, kind: EnemyKind, indoor: boolean) {
 }
 
 export function setupGuide(dialog: HTMLDialogElement, isIndoor: () => boolean) {
-  const roster = dialog.querySelector<HTMLElement>('#roster')!
+  const categories = dialog.querySelectorAll<HTMLButtonElement>('.guide-switch button')
+  const enemies = dialog.querySelector<HTMLElement>('#enemy-guide')!
+  const arsenal = dialog.querySelector<HTMLElement>('#arsenal')!
+  setupArsenal(arsenal)
+  for (const tab of categories) {
+    tab.onclick = () => {
+      const guns = tab.getAttribute('aria-controls') === arsenal.id
+      enemies.hidden = guns
+      arsenal.hidden = !guns
+      categories.forEach(button => button.setAttribute('aria-pressed', String(button === tab)))
+      dialog.scrollTop = 0
+    }
+  }
+  const roster = enemies.querySelector<HTMLElement>('#roster')!
   const canvas = dialog.querySelector('canvas')!
   const guise = dialog.querySelector<HTMLButtonElement>('#guise')!
   const kinds = Object.keys(entries) as EnemyKind[]
@@ -47,13 +62,13 @@ export function setupGuide(dialog: HTMLDialogElement, isIndoor: () => boolean) {
     selected = kind
     const [name, role, behavior, tactic] = entries[kind]
     buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(kinds[i] === kind)))
-    dialog.querySelector('h3')!.textContent = name
+    enemies.querySelector('h3')!.textContent = name
     dialog.querySelector('#guide-role')!.textContent = 'NO. 0' + (kinds.indexOf(kind) + 1) + '　/　' + role
     dialog.querySelector('#behavior')!.textContent = behavior
     dialog.querySelector('#tactic')!.textContent = tactic
     const { hp, damage } = enemyTypes[kind]
     const stats = [hp, damage, attackSeconds[kind] + ' 秒']
-    dialog.querySelectorAll('dd').forEach((node, i) => node.textContent = String(stats[i]))
+    enemies.querySelectorAll('dd').forEach((node, i) => node.textContent = String(stats[i]))
     guise.hidden = !Object.hasOwn(indoorArt, kind)
     guise.textContent = indoor ? '查看室外造型' : '查看室内造型'
     portrait(canvas, kind, indoor && !guise.hidden)
@@ -77,4 +92,41 @@ export function setupGuide(dialog: HTMLDialogElement, isIndoor: () => boolean) {
     dialog.showModal()
     dialog.scrollTop = 0
   }
+}
+
+const gunNotes = {
+  巡逻卡宾枪: ['均衡点射', '开局自带，换弹最快。单发伤害不高，但一次爆头就能击倒普通僵尸。', '中距离点射普通僵尸的头部。跑者只需一枪，瞄准躯干更稳。'],
+  连发步枪: ['持续火力', '弹匣最大，射击间隔最短。按住鼠标左键可连续开火，也容易打空弹匣。', '遇到成群跑者时，沿前排短促连射。趁两批敌人的空档换弹。'],
+  重型狙击枪: ['远程精射', '开镜倍率最高，能一枪打碎盾牌。弹匣小，连续两枪之间需要更久。', '优先开镜处理远处的喷吐者和尖叫者。对付重型僵尸，瞄准头部可一枪击倒。'],
+  泵动霰弹枪: ['近距击退', `每枪散射 ${scatter.length} 枚弹丸，可同时命中多个目标。距离越近，越容易让多枚弹丸命中同一只。`, '瞄准逼近围栏的尸群。命中近处非首领敌人的身体可以击退它，打断攻击蓄力。'],
+} satisfies Record<typeof weapons[number]['name'], [string, string, string]>
+
+function setupArsenal(panel: HTMLElement) {
+  const list = panel.querySelector('#gun-list')!
+  const preview = panel.querySelector('#gun-preview')!
+  function select(index: number) {
+    const gun = weapons[index]
+    const [role, trait, tip] = gunNotes[gun.name]
+    buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)))
+    preview.replaceChildren(weaponPreview(index))
+    panel.querySelector('#gun-role')!.textContent = `NO. 0${index + 1}　/　${role}`
+    panel.querySelector('h3')!.textContent = gun.name
+    panel.querySelector('#gun-trait')!.textContent = trait
+    panel.querySelector('#gun-tip')!.textContent = tip
+    const stats = [
+      index === shotgunIndex ? `${gun.damage} × ${scatter.length}` : gun.damage,
+      `${gun.capacity} 发`, `${gun.scopeZoom} 倍`, `${gun.recover} 秒`, `${gun.reload} 秒`,
+      gun.price ? `${gun.price} 补给点` : '初始装备',
+    ]
+    panel.querySelectorAll('dd').forEach((node, i) => node.textContent = String(stats[i]))
+  }
+  const buttons = weapons.map((gun, index) => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = gun.name
+    button.onclick = () => select(index)
+    list.append(button)
+    return button
+  })
+  select(0)
 }
