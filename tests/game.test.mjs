@@ -5,6 +5,7 @@ import { pump, pumpPosition, recoilAt, reloadMotion } from '../src/weapon-motion
 import { Game } from '../src/game.ts'
 import { planWave } from '../src/endless.ts'
 import { perks } from '../src/config/perks.ts'
+import { upgradeEffect } from '../src/config/upgrades.ts'
 
 function seeded() {
   let seed = 7
@@ -110,6 +111,26 @@ test('路障、手雷、持盾者和维修计价独立结算', () => {
   assert.equal(game.barrier, 0)
 })
 
+test('围栏和障碍战役最高两级，无尽生存可升到四级，后两级效果减半', () => {
+  for (const [mode, limit, armor, obstacle] of [['campaign', 2, 30, 40], ['endless', 4, 50, 60]]) {
+    const game = new Game(seeded(), mode)
+    game.startWave()
+    clear(game)
+    if (game.choices.length) game.choose(game.choices[0])
+    game.credits = 5000
+    for (let i = 0; i < 6; i++) {
+      game.upgrade('armor')
+      game.upgrade('obstacle')
+    }
+    assert.equal(game.upgradeLimit, limit)
+    assert.deepEqual(game.levels, { armor: limit, obstacle: limit })
+    const spent = mode === 'campaign' ? 95 + 165 + 80 + 145 : 95 + 165 + 320 + 520 + 80 + 145 + 280 + 460
+    assert.equal(game.credits, 5000 - spent)
+    assert.equal(upgradeEffect('armor', game.levels.armor), armor)
+    assert.equal(upgradeEffect('obstacle', game.levels.obstacle), obstacle)
+  }
+})
+
 test('狙击破盾不伤本体，爆头可绕盾，时停延长有上限', () => {
   const game = new Game(seeded(), 'endless')
   game.plan.roster = ['shield', 'shield', 'boss']
@@ -140,7 +161,7 @@ test('狙击破盾不伤本体，爆头可绕盾，时停延长有上限', () =>
   assert.equal(boss.progress, before)
 })
 
-test('最后防线每局只触发一次，路障先消耗再扣防线', () => {
+test('最后防线每局只触发一次，路障先消耗再扣防线，每次攻击都计一次受击', () => {
   const game = new Game(seeded(), 'endless')
   game.ranks.revive = 1
   game.startWave()
@@ -149,11 +170,12 @@ test('最后防线每局只触发一次，路障先消耗再扣防线', () => {
   enemy.progress = 1
   game.health = 5
   game.barrier = 10
-  for (const [health, barrier] of [[5, 2], [30, 0], [22, 0], [14, 0], [6, 0], [0, 0]]) {
+  for (const [i, [health, barrier]] of [[5, 2], [30, 0], [22, 0], [14, 0], [6, 0], [0, 0]].entries()) {
     enemy.attack = .99
     game.update(.05)
     assert.equal(game.health, health)
     assert.equal(game.barrier, barrier)
+    assert.equal(game.fenceHits, i + 1)
   }
   assert.equal(game.phase, 'lost')
 })

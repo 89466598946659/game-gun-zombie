@@ -104,6 +104,7 @@ function mountGame(renderer: Renderer) {
   const route = element<HTMLDialogElement>('route')
   const lamp = element<HTMLButtonElement>('lamp')
   let heardBlasts = 0
+  let heardHits = 0
   const grenade = element<HTMLButtonElement>('grenade')
   const barrier = element<HTMLButtonElement>('barrier')
   let armed = false
@@ -127,6 +128,9 @@ function mountGame(renderer: Renderer) {
   let hit = 0
   let toastSeconds = 0
   let previousBest = 0
+  // 失守过渡已进行的秒数，不在过渡中时为 -1。
+  let defeatAge = -1
+  const defeatSeconds = 2.4
 
   element('home-best').textContent = String(records.best)
   const preferences = configure(shell, renderer, audio, () => {
@@ -283,6 +287,7 @@ function mountGame(renderer: Renderer) {
   function start(mode: Mode = game.mode, map: MapId = game.map) {
     if (maps.findIndex(entry => entry.id === map) > records.career.cleared) return
     heardBlasts = 0
+    heardHits = 0
     previousBest = mode === 'endless' ? records.bestWave : records.best
     game = new Game(Math.random, mode, map)
     aim = renderer.center()
@@ -361,6 +366,8 @@ function mountGame(renderer: Renderer) {
     const resume = shownPhase === 'paused'
     shownPhase = game.phase
     shell.dataset.phase = game.phase
+    defeatAge = -1
+    viewport.classList.toggle('defeated', game.phase === 'lost')
     floats.replaceChildren()
     combat.hidden = game.phase !== 'playing'
     intro.getAnimations().forEach(animation => animation.cancel())
@@ -434,6 +441,19 @@ function mountGame(renderer: Renderer) {
       restart.focus({ preventScroll: true })
     }
     syncHud()
+  }
+
+  // 防线失守后先停在最后一幕：播放失败音效，画面渐暗泛红，过渡结束再显示结算面板。
+  function startDefeat() {
+    defeatAge = 0
+    // 先结算存档，过渡期间关闭页面也不会丢记录。
+    records.saveWave(game)
+    records.saveScore(game)
+    audio.defeat()
+    fireHeld = false
+    setScope(false)
+    toast.hidden = true
+    viewport.classList.add('defeated')
   }
 
   function togglePause() {
@@ -713,7 +733,12 @@ function mountGame(renderer: Renderer) {
       if (reloadBefore > 0 && !game.reloading) audio.play('loaded', game.weaponIndex)
       audio.update(game, dt)
     }
-    if (health > game.health) audio.play('breach')
+    if (heardHits !== game.fenceHits) {
+      // 每次攻击都有撞击声，路障挡下时也一样。同帧多次受击只播放最重的一下。
+      const recent = game.impacts.slice(heardHits - game.fenceHits)
+      heardHits = game.fenceHits
+      audio.fence(recent.map(impact => impact.kind))
+    }
     if (heardBlasts !== game.blastCount) {
       // 同帧连锁爆炸只播放一次主爆声，优先使用油桶的燃烧尾音。
       const recent = game.blasts.slice(heardBlasts - game.blastCount)
@@ -722,10 +747,14 @@ function mountGame(renderer: Renderer) {
       records.saveScore(game)
       hudDirty = true
     }
-    if (shownPhase !== game.phase) refreshPhase()
+    if (shownPhase === 'playing' && game.phase === 'lost') {
+      if (defeatAge < 0) startDefeat()
+      else if ((defeatAge += dt) >= defeatSeconds) refreshPhase()
+    } else if (shownPhase !== game.phase) refreshPhase()
     if (fireHeld && game.reloading === 0) shoot()
     if (explosion && (explosion.age += dt) >= .9) explosion = undefined
-    if (game.phase === 'playing' && game.weaponIndex === shotgunIndex) {
+    // 换弹会自己播放后拉和闭锁，期间不再补开火后的护木声。
+    if (game.phase === 'playing' && game.weaponIndex === shotgunIndex && !game.reloading) {
       if (shotAge < shotInterval * pump.pull && shotAge + dt >= shotInterval * pump.pull) audio.play('pump-pull')
       if (shotAge < shotInterval * pump.lock && shotAge + dt >= shotInterval * pump.lock) audio.play('pump-lock')
     }

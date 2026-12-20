@@ -1,5 +1,6 @@
 import { accuracy, medals, repairAmount, totalWaves, upgrades, weapons, type Game } from './game'
 import { items, perks, type Perk } from './config/perks'
+import { upgradeEffect } from './config/upgrades'
 import { abilities } from './endless'
 import { shotgunIndex } from './config/weapons'
 import { weaponImages } from './weapon-art'
@@ -12,7 +13,7 @@ export function buildSummary(game: Game) {
   ].filter(Boolean)
   const active = (Object.keys(game.ranks) as Perk[]).filter(key => perks[key][2] !== Infinity)
     .map(key => perks[key][0] + ' ×' + game.rank(key)).join(' · ') || '尚未选择强化'
-  return combos.length ? active + ' ｜ 组合生效 · ' + combos.join('、') : active
+  return combos.length ? active + ' ｜ 组合生效：' + combos.join('、') : active
 }
 
 type Button = (label: string, action: () => void, style: string) => HTMLButtonElement
@@ -110,12 +111,13 @@ export function drawSupplies(game: Game, drawPanel: Panel, makeButton: Button,
   offer('修复防线', `完整度 ${game.health} → ${Math.min(game.maxHealth, game.health + repairAmount)}`,
     game.health === game.maxHealth ? '已完好' : game.repairPrice, () => game.repair())
   for (const key of ['armor', 'obstacle'] as const) {
-    const { name, prices, step } = upgrades[key]
+    const { name, prices } = upgrades[key]
     const level = game.levels[key]
+    const open = level < game.upgradeLimit
     const effect = key === 'armor' ? '减伤' : '近处减速'
-    const change = level < prices.length ? ` → ${(level + 1) * step}%` : ''
-    offer(`${name} · ${level} 级`, `${effect} ${level * step}%${change}`,
-      prices[level] ?? '已满级', () => game.upgrade(key))
+    const change = open ? ` → ${upgradeEffect(key, level + 1)}%` : ''
+    offer(`${name} · ${level}/${game.upgradeLimit} 级`, `${effect} ${upgradeEffect(key, level)}%${change}`,
+      open ? prices[level] : '已满级', () => game.upgrade(key))
   }
   if (game.endless) {
     for (const key of ['grenade', 'barrier'] as const) {
@@ -125,7 +127,7 @@ export function drawSupplies(game: Game, drawPanel: Panel, makeButton: Button,
     }
     const summary = document.createElement('p')
     summary.className = 'career-note'
-    summary.textContent = `当前强化 · ${buildSummary(game)}`
+    summary.textContent = `当前强化：${buildSummary(game)}`
     next.before(summary)
   } else {
     const earned = game.results[game.wave].medal

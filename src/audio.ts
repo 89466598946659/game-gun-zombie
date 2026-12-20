@@ -1,8 +1,8 @@
 // 声音混合。有录音时播放录音，没有时全部用合成音。
-// 信号路径：音乐 / 环境 / 战斗 -> 压缩器 -> 总音量。界面音效直接进入总音量。
+// 信号路径：音乐 / 环境 / 战斗 -> 压缩器 -> 淡出 -> 总音量。界面音效直接进入总音量。
 import { shotgunIndex, weapons } from './config/weapons'
 import type { BlastKind } from './explosion'
-import type { Game } from './game'
+import type { EnemyKind, Game } from './game'
 import { loopPadding, Samples } from './samples'
 
 // sample 和 gain 用于录音，其余参数用于合成备用音。
@@ -13,7 +13,7 @@ const shotProfiles = [
   { sample: 'shot-marksman', gain: .43, crack: 1340, level: .65, weight: 74, tail: .38 },
 ]
 // 播放速率低于 1 时音调变低，让大型敌人听起来更沉重。
-// TODO: 补录 groan-screamer.mp3 和 groan-spitter.mp3，缺失时沿用变调低吼。
+// 尖叫者有专属录音 groan-screamer。TODO: 补录 groan-spitter.mp3，缺失时沿用变调低吼。
 const groans = {
   screamer: { sample: 'groan-runner', rate: 1.6 },
   spitter: { sample: 'groan-heavy', rate: .88 },
@@ -26,7 +26,7 @@ const groans = {
 }
 const stepRates = { screamer: 1.1, spitter: .92, bomber: 1.05, shield: .86, walker: 0.95, runner: 1.12, heavy: 0.75, boss: 0.65 }
 
-type Cue = 'metal' | 'pump-pull' | 'pump-lock' | 'click' | 'alarm' | 'freeze' | 'hit' | 'headshot' | 'reload' | 'empty' | 'loaded' | 'start' | 'breach'
+type Cue = 'metal' | 'pump-pull' | 'pump-lock' | 'click' | 'alarm' | 'freeze' | 'hit' | 'headshot' | 'reload' | 'empty' | 'loaded' | 'start'
 
 export type Channel = 'music' | 'ambience' | 'combat'
 // 界面音效不经过场景输出，暂停和补给时按钮仍有声音。
@@ -38,6 +38,8 @@ export class GameAudio {
   private levels: Record<Channel, number> = { music: 1, ambience: 1, combat: 1 }
   private buses?: Record<Bus, GainNode>
   private reloadSounds: AudioBufferSourceNode[] = []
+  // 霰弹枪换弹正在用上膛录音。
+  private racking = false
 
   constructor() {
     // 录音加载完成之前，或加载失败时，都使用合成音。
@@ -63,6 +65,7 @@ export class GameAudio {
   private currentScene: Scene = 'silent'
   private nextStep = 0
   private nextGroan = 1
+  private nextScream = 0
   private nextBeat = 0
   private windGain?: GainNode
   private wind?: AudioBufferSourceNode
@@ -119,8 +122,10 @@ export class GameAudio {
 
   // 按当前场景重建循环音。场景、静音或加载状态变化时调用。
   private syncOutput() {
-    if (!this.context || !this.output) return
+    if (!this.context || !this.output || !this.fade) return
     this.output.disconnect()
+    this.fade.gain.cancelScheduledValues(this.context.currentTime)
+    this.fade.gain.setValueAtTime(1, this.context.currentTime)
     this.wind?.stop()
     this.wind = undefined
     this.rain?.stop()
@@ -134,7 +139,7 @@ export class GameAudio {
     }
     if (this.silent || this.currentScene === 'silent') return
     const context = this.context
-    this.output.connect(this.master!)
+    this.output.connect(this.fade)
     this.startMusic(context)
     if (this.currentScene === 'cover') return
     this.windGain = context.createGain()
@@ -233,8 +238,24 @@ export class GameAudio {
     if (!game.reloading) this.stopReload()
     if (game.frozen > 0) return
     let nearest
+    let screamer
     for (const enemy of game.enemies) {
-      if (enemy.death === null && (!nearest || nearest.progress < enemy.progress)) nearest = enemy
+      if (enemy.death !== null) continue
+      if (!nearest || nearest.progress < enemy.progress) nearest = enemy
+      if (enemy.kind === 'screamer' && (!screamer || screamer.progress < enemy.progress)) screamer = enemy
+    }
+    // 尖叫者头顶的音波一直在扩散，叫声单独计时，不必等它成为最近的敌人。
+    // 场上没有尖叫者时把计时压到 0.3 秒以内，新出现的尖叫者很快就会出声。
+    this.nextScream -= dt
+    if (!screamer) this.nextScream = Math.min(this.nextScream, .3)
+    else if (this.nextScream <= 0) {
+      this.nextScream = 2.4 + 1.6 * Math.random()
+      const volume = .28 + .4 * screamer.progress
+      const variation = .94 + Math.random() * .12
+      if (!this.sample(context, 'groan-screamer', volume, variation)
+        && !this.sample(context, groans.screamer.sample, volume, groans.screamer.rate * variation)) {
+        this.tone(context, now, 760 * variation, 430, .8, .03 + .04 * screamer.progress, 'sawtooth')
+      }
     }
     if (!nearest) return
     const proximity = nearest.progress
@@ -246,13 +267,13 @@ export class GameAudio {
         this.noiseBurst(context, now + 0.03, 0.18, 'bandpass', 2350, 680, proximity * 0.054)
       }
     }
-    if (this.nextGroan <= 0) {
+    // 尖叫者的叫声由上面单独处理。
+    if (this.nextGroan <= 0 && nearest.kind !== 'screamer') {
       this.nextGroan = 1.8 + 2.4 * Math.random()
       const voice = groans[nearest.kind]
       const variation = 0.94 + Math.random() * 0.12
       const volume = 0.2 + 0.45 * proximity
-      if ((nearest.kind === 'screamer' || nearest.kind === 'spitter')
-        && this.sample(context, `groan-${nearest.kind}`, volume, variation)) return
+      if (nearest.kind === 'spitter' && this.sample(context, 'groan-spitter', volume, variation)) return
       if (this.sample(context, voice.sample, volume, voice.rate * variation)) return
       const pitch = nearest.kind === 'heavy' ? 68 : 95 + Math.random() * 32
       const level = 0.018 + 0.05 * proximity
@@ -263,6 +284,8 @@ export class GameAudio {
   }
   private context?: AudioContext
   private output?: DynamicsCompressorNode
+  // 失守时把场景声整体淡出。切换场景时恢复为 1。
+  private fade?: GainNode
   private noise?: AudioBuffer
 
   // 首次使用时创建音频节点；被浏览器挂起时将其恢复。
@@ -274,6 +297,8 @@ export class GameAudio {
       this.master = this.context.createGain()
       this.master.gain.value = this.level
       this.master.connect(this.context.destination)
+      this.fade = this.context.createGain()
+      this.fade.connect(this.master)
       this.output = this.context.createDynamicsCompressor()
       this.output.threshold.value = -14
       this.output.ratio.value = 5
@@ -307,7 +332,7 @@ export class GameAudio {
     const profile = shotProfiles[weaponIndex]
     const now = context.currentTime
     if (weaponIndex === shotgunIndex) {
-      // TODO: 补录 shot-shotgun.mp3，替换降调狙击枪录音和低频合成层。
+      // 录音缺失时，改用降调的狙击枪录音，并叠加低频合成层。
       if (this.sample(context, 'shot-shotgun', .57, .98 + Math.random() * .04)) return
       this.noiseBurst(context, now, .26, 'lowpass', 2200, 120, .44)
       this.tone(context, now, 112, 36, .23, .3, 'sine')
@@ -331,8 +356,10 @@ export class GameAudio {
   blast(kind: BlastKind) {
     const context = this.audioContext()
     if (!context) return
-    // TODO: 补录 blast-grenade、blast-barrel、blast-bomber 三种独立爆炸声。
-    if (this.sample(context, `blast-${kind}`, .56, .96 + Math.random() * .08)) return
+    // TODO: 补录 blast-bomber.mp3。缺失时用降调手雷声，听起来更闷。
+    const variation = .96 + Math.random() * .08
+    if (this.sample(context, `blast-${kind}`, .56, variation)) return
+    if (kind === 'bomber' && this.sample(context, 'blast-grenade', .56, .8 * variation)) return
     const now = context.currentTime
     const fuel = kind === 'barrel'
     const shell = kind === 'grenade'
@@ -354,13 +381,15 @@ export class GameAudio {
     if (!context) return
     const now = context.currentTime
     if (cue === 'metal') {
-      if (this.sample(context, 'hit-metal', .37)) return
-      this.tone(context, now, 1450, 920, .16, .1, 'triangle')
-      this.noiseBurst(context, now, .09, 'bandpass', 3800, 800, .22)
+      // 晚于枪声约 0.09 秒，让枪响和打在盾上的金属声能分开听出来。
+      const delay = .09
+      if (this.sample(context, 'hit-metal', .37, .97 + Math.random() * .06, 'combat', delay)) return
+      this.tone(context, now + delay, 1450, 920, .16, .1, 'triangle')
+      this.noiseBurst(context, now + delay, .09, 'bandpass', 3800, 800, .22)
       return
     }
     if (cue === 'pump-pull' || cue === 'pump-lock') {
-      // TODO: 补录 pump-pull.mp3、pump-lock.mp3 两段独立机械声，分别同步后拉和闭锁。
+      // 后拉和闭锁分开播放，分别对齐护木动作的两个节点。
       const pull = cue === 'pump-pull'
       if (this.sample(context, cue, .33)) return
       this.noiseBurst(context, now, pull ? .15 : .07, 'bandpass', pull ? 2400 : 3900, 640, .19)
@@ -378,26 +407,30 @@ export class GameAudio {
       return
     }
     if (cue === 'loaded') {
+      // 霰弹枪的闭锁声在换弹结束前开始，这里放它播完，不再叠加拉栓声。
+      if (this.racking) {
+        this.racking = false
+        this.reloadSounds = []
+        return
+      }
       this.stopReload()
       if (this.sample(context, weaponIndex === 2 ? 'reload-bolt' : 'reload-charge', 0.28)) return
       this.noiseBurst(context, now, 0.085, 'bandpass', 1750, 420, 0.19)
       this.tone(context, now, 260, 85, 0.064, 0.07, 'triangle')
       return
     }
-    if (cue === 'breach') {
-      this.noiseBurst(context, now, 0.38, 'lowpass', 280, 80, 0.29)
-      this.tone(context, now, 67, 31, 0.23, 0.16, 'sine')
-      return
-    }
     if (cue === 'reload') {
       this.stopReload()
       if (weaponIndex === shotgunIndex) {
-        // TODO: 补录 reload-shotgun.mp3，替换当前借用的弹匣装卸声。
-        const insert = this.sample(context, 'reload-shotgun', .33)
-        if (insert) {
-          this.reloadSounds = [insert]
+        // 用上膛录音：按下换弹时后拉护木，结束前 0.1 秒闭锁，让咔嗒声落在换弹完成时。
+        const pull = this.sample(context, 'pump-pull', .33)
+        const lock = this.sample(context, 'pump-lock', .33, 1, 'combat', Math.max(.3, reloadTime - .1))
+        this.reloadSounds = [pull, lock].filter(source => !!source)
+        if (pull && lock) {
+          this.racking = true
           return
         }
+        this.stopReload()
       }
       const set = weaponIndex === 1 ? 'reload-burst' : 'reload'
       const out = this.sample(context, `${set}-out`, 0.32)
@@ -416,7 +449,7 @@ export class GameAudio {
       return
     }
     if (cue === 'hit' || cue === 'headshot') {
-      // TODO: 补录 hit-body、hit-head、hit-metal，保留短起音，避免长尾遮盖连发枪声。
+      // 录音只保留短起音，避免长尾遮盖连发枪声。TODO: 补录 hit-body.mp3，缺失时躯干命中用合成音。
       const head = cue === 'headshot'
       if (this.sample(context, head ? 'hit-head' : 'hit-body', .41, .96 + Math.random() * .08)) return
       this.tone(context, now + .012, head ? 224 : 152, 51, .1, .15, 'sine')
@@ -434,9 +467,39 @@ export class GameAudio {
     this.tone(context, now, 320, 520, 0.18, 0.16, 'triangle', 'ui')
   }
 
+  // 防线失守：保留致命一击的声音，随后音乐和战斗声在约一秒内淡出，失败音效走界面总线。
+  // 场景保持不变，等结算面板出现、切到 silent 时再停掉循环音。
+  defeat() {
+    this.stopReload()
+    const context = this.audioContext()
+    if (!context || !this.fade) return
+    const now = context.currentTime
+    this.fade.gain.cancelScheduledValues(now)
+    this.fade.gain.setValueAtTime(this.fade.gain.value, now)
+    this.fade.gain.setTargetAtTime(0, now + .2, .3)
+    if (this.sample(context, 'defeat', .55, 1, 'ui', .12)) return
+    // 合成备用：两声下行的低音。
+    this.tone(context, now + .12, 220, 110, 1.2, .2, 'triangle', 'ui')
+    this.tone(context, now + .8, 165, 55, 2, .22, 'triangle', 'ui')
+  }
+
+  // 敌人攻击围栏。重型和首领更沉，跑者更脆，酸液落在围栏上较轻。
+  fence(kinds: EnemyKind[]) {
+    const context = this.audioContext()
+    if (!context || !kinds.length) return
+    const heavy = kinds.some(kind => kind === 'heavy' || kind === 'boss')
+    const light = kinds.every(kind => kind === 'spitter' || kind === 'runner' || kind === 'screamer')
+    const rate = (heavy ? .8 : light ? 1.1 : 1) * (.95 + Math.random() * .1)
+    if (this.sample(context, 'hit-fence', heavy ? .58 : light ? .36 : .45, rate)) return
+    const now = context.currentTime
+    this.noiseBurst(context, now, 0.38, 'lowpass', 280, 80, 0.29)
+    this.tone(context, now, 67, 31, 0.23, 0.16, 'sine')
+  }
+
   private stopReload() {
     for (const source of this.reloadSounds) source.stop()
     this.reloadSounds = []
+    this.racking = false
   }
 
   // 播放录音并返回声源。返回 undefined 时由调用方改用合成音。

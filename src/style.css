@@ -200,6 +200,21 @@ body { background: radial-gradient(ellipse at top, #192d3a, #080e14 78%); }
 #chain { height: 2px; margin: 2px 0; }
 #floats span { position: absolute; font: 800 15px var(--mono); color: #ffce82; text-shadow: 1px 1px 4px #000, -1px -1px 3px #000; white-space: nowrap; }
 #intro { position: absolute; top: 19%; inset-inline: 0; margin: auto; width: fit-content; padding: 9px 38px; background: linear-gradient(90deg, transparent, #111918dc 25% 75%,transparent); font-size: clamp(17px,2.2vw,28px); letter-spacing: .09em; font-weight: 800; }
+/* 防线失守：先泛起一阵红，再逐渐压暗。结算面板随后显示在它上面。 */
+#defeat { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at 50% 58%, #6a0c0c4d, #3d0606c7 58%, #0a0202f5); }
+.defeated #defeat { opacity: 1; }
+.defeated canvas { filter: saturate(.4) brightness(.78); }
+.defeated :is(#combat,#warning,#boss,#freeze,#lamp,#touch) { opacity: 0; pointer-events: none; }
+@keyframes defeat { from { opacity: 0; } 6% { opacity: .6; } 16% { opacity: .4; } to { opacity: 1; } }
+@keyframes darken { from { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .defeated #defeat { animation: defeat 2.3s ease-out; }
+  .defeated canvas { transition: filter 2s ease-out; }
+  .defeated :is(#combat,#warning,#boss,#freeze,#lamp,#touch) { transition: opacity .5s; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .defeated #defeat { animation: darken 1.6s ease-out; }
+}
 .hud { background: linear-gradient(115deg,#162631,#0b151e 70%); }
 .metric { padding: 11px 18px; }
 .metric p { letter-spacing: .08em; }

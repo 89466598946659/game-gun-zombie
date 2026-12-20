@@ -2,7 +2,7 @@
 import { podWarningTime, lampDuration, lampCooldown, type Approach, type MapId } from './config/maps.ts'
 import { weapons, shotgunIndex, scatter } from './config/weapons.ts'
 import { acidAttack, enemyTypes, attackSeconds, type EnemyKind } from './config/enemies.ts'
-import { upgrades, repairCost, repairAmount, obstacleStart, type Upgrade } from './config/upgrades.ts'
+import { upgrades, upgradeEffect, campaignUpgradeLevel, repairCost, repairAmount, obstacleStart, type Upgrade } from './config/upgrades.ts'
 import { planWave, type Mode } from './endless.ts'
 import { perks, items, type Perk, type Item } from './config/perks.ts'
 import { totalWaves, pacing } from './config/waves.ts'
@@ -76,6 +76,8 @@ export class Game {
   barrels: Barrel[] = []
   blasts: (Position & { age: number; barrel: boolean })[] = []
   blastCount = 0
+  // 围栏和路障累计受击次数，界面据此播放撞击声。
+  fenceHits = 0
   private detonated = 0
   light = 0
   cooldown = 0
@@ -405,7 +407,7 @@ export class Game {
       const stop = enemy.kind === 'spitter' ? acidAttack.stop : 1
       if (enemy.progress < stop) {
         this.advanceLane(enemy, movement)
-        const slow = enemy.progress >= obstacleStart ? this.levels.obstacle * upgrades.obstacle.step / 100 : 0
+        const slow = enemy.progress >= obstacleStart ? upgradeEffect('obstacle', this.levels.obstacle) / 100 : 0
         const speed = (type.speed + pacing.speedStep * this.plan.stage) * this.plan.speed * (1 - slow) * (enemy.chilled > 0 ? .65 : 1)
         const boosted = leader && leader.death === null && enemy !== leader
           && Math.hypot(enemy.lane - leader.lane, (enemy.progress - leader.progress) * 2) < .85
@@ -460,7 +462,7 @@ export class Game {
 
   private damageFence(enemy: Pick<Enemy, 'kind' | 'lane'>) {
     const type = enemyTypes[enemy.kind]
-    const multiplier = 1 - this.levels.armor * upgrades.armor.step / 100
+    const multiplier = 1 - upgradeEffect('armor', this.levels.armor) / 100
     const incoming = Math.round(type.damage * multiplier)
     const damage = Math.min(this.health, Math.max(0, incoming - this.barrier))
     this.barrier = Math.max(0, this.barrier - incoming)
@@ -471,6 +473,7 @@ export class Game {
       this.health = 30
     }
     this.impacts.push({ lane: enemy.lane, time: this.elapsed, kind: enemy.kind })
+    this.fenceHits++
     this.impact = 0.5
   }
 
@@ -605,9 +608,12 @@ export class Game {
     this.equip(index)
   }
 
+  // 本模式下升级的最高等级。
+  get upgradeLimit() { return this.endless ? upgrades.armor.prices.length : campaignUpgradeLevel }
+
   upgrade(key: Upgrade) {
     const cost = upgrades[key].prices[this.levels[key]]
-    if (this.phase !== 'shop' || cost === undefined || this.credits < cost) return
+    if (this.phase !== 'shop' || this.levels[key] >= this.upgradeLimit || this.credits < cost) return
     this.credits -= cost
     this.levels[key]++
   }
