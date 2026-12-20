@@ -25,19 +25,35 @@ export class Samples {
   private groups = new Map<string, Sample[]>()
   private last = new Map<string, Sample>()
 
-  async load() {
+  async load(onLoopsReady: () => void) {
     // 离线音频上下文可以在首次点击解锁声音之前完成解码。
     const decoder = new OfflineAudioContext(1, 1, 44100)
-    await Promise.all(Object.entries(files).map(async ([path, url]) => {
-      const name = path.slice(path.lastIndexOf('/') + 1, -'.mp3'.length)
-      try {
-        const buffer = await decoder.decodeAudioData(await read(url))
-        const group = name.replace(/-\d+$/, '')
-        this.groups.set(group, [...this.groups.get(group) ?? [], { buffer, start: onset(buffer) }])
-      } catch (error) {
-        console.warn(`音效 ${name} 加载失败，使用合成音`, error)
-      }
+    // 先取首次操作和战斗常用的录音。限制下载与解码的总并发，避免同时抢占主线程和网络。
+    const priority = ['click', 'start', 'shot-carbine', 'music-loop', 'hit-head', 'reload-out', 'reload-in', 'wind-loop', 'rain-loop']
+    const queue = Object.entries(files).map(([path, url]) => ({
+      name: path.slice(path.lastIndexOf('/') + 1, -'.mp3'.length), url,
     }))
+    const rank = (name: string) => {
+      const index = priority.indexOf(name)
+      return index < 0 ? priority.length : index
+    }
+    queue.sort((a, b) => rank(a.name) - rank(b.name))
+    let loopsLeft = queue.filter(item => item.name.endsWith('-loop')).length
+    const worker = async () => {
+      for (let item = queue.shift(); item; item = queue.shift()) {
+        const { name, url } = item
+        try {
+          const buffer = await decoder.decodeAudioData(await read(url))
+          const group = name.replace(/-\d+$/, '')
+          this.groups.set(group, [...this.groups.get(group) ?? [], { buffer, start: onset(buffer) }])
+        } catch (error) {
+          console.warn(`音效 ${name} 加载失败，使用合成音`, error)
+        }
+        // 循环音只切换一次，不等其他短音效全部下载。
+        if (name.endsWith('-loop') && --loopsLeft === 0) onLoopsReady()
+      }
+    }
+    await Promise.all(Array.from({ length: 4 }, worker))
   }
 
   // 随机返回一个变体，避免连续重复。返回 undefined 时由调用方合成声音。

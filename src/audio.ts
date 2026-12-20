@@ -43,8 +43,7 @@ export class GameAudio {
 
   constructor() {
     // 录音加载完成之前，或加载失败时，都使用合成音。
-    void this.samples.load()
-      .then(() => this.syncOutput())
+    void this.samples.load(() => this.syncOutput())
       .catch(error => console.warn('无法加载音效素材，使用合成音', error))
   }
 

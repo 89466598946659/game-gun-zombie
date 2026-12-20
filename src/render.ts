@@ -99,8 +99,8 @@ export class Renderer {
   }
 
   static async create(canvas: HTMLCanvasElement, viewport: HTMLElement, progress: (value: number) => void) {
-    // 用 Image 解码同源图片，受限的 WebView 无需 Blob worker 或 fetch。
-    Assets.setPreferences({ preferCreateImageBitmap: false })
+    // 素材均为同源。与图鉴、地图和 CSS 使用相同的图片请求模式，复用浏览器缓存。
+    Assets.setPreferences({ preferCreateImageBitmap: false, crossOrigin: null })
     // 等所有请求结束后才允许重试，避免上一次的进度混入下一次加载。
     const urls = [...Object.values(backgrounds), drumUrl, podUrl, barricadeUrl, shieldUrl, muzzleUrl, explosionUrl, ...Object.values(enemyImages), ...weaponImages]
     let loaded = 0
