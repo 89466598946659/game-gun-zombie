@@ -47,6 +47,8 @@ export class GameAudio {
       .catch(error => console.warn('无法加载音效素材，使用合成音', error))
   }
 
+  loadBattle() { this.samples.loadBattle() }
+
   setChannel(channel: Channel, value: number) {
     this.levels[channel] = value
     const bus = this.buses?.[channel]

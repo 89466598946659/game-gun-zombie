@@ -4,7 +4,7 @@ import type { Renderer } from './render'
 const key = 'outpost-07.preferences-v1'
 
 // 设置弹窗、音乐开关和全屏。控件 id 同时用作本地存储中的字段名。
-export function configure(shell: HTMLElement, renderer: Renderer, audio: GameAudio, pause: () => void) {
+export function configure(shell: HTMLElement, getRenderer: () => Renderer | undefined, audio: GameAudio, pause: () => void) {
   const dialog = document.querySelector<HTMLDialogElement>('#preferences')!
   const volume = dialog.querySelector<HTMLInputElement>('#volume')!
   const mix = (['music', 'ambience', 'combat'] as Channel[]).map(channel => ({
@@ -30,6 +30,12 @@ export function configure(shell: HTMLElement, renderer: Renderer, audio: GameAud
   }
 
   let musicLevel = music.defaultValue
+  function applyDisplay() {
+    const renderer = getRenderer()
+    if (!renderer) return
+    renderer.crosshair = crosshair.value
+    renderer.setQuality(quality.value === 'low')
+  }
   function apply() {
     const musicOn = music.valueAsNumber > 0
     if (musicOn) musicLevel = music.value
@@ -37,8 +43,7 @@ export function configure(shell: HTMLElement, renderer: Renderer, audio: GameAud
     musicButton.setAttribute('aria-pressed', String(!musicOn))
     audio.volume = volume.valueAsNumber / 100
     for (const { channel, input } of mix) audio.setChannel(channel, input.valueAsNumber / 100)
-    renderer.crosshair = crosshair.value
-    renderer.setQuality(quality.value === 'low')
+    applyDisplay()
     for (const input of sliders) {
       dialog.querySelector('output[for="' + input.id + '"]')!.textContent = input.value + '%'
     }
@@ -90,5 +95,5 @@ export function configure(shell: HTMLElement, renderer: Renderer, audio: GameAud
   }
   fullscreen.addEventListener('click', toggleScreen)
   document.addEventListener('fullscreenchange', syncScreen)
-  return { dialog, toggleScreen, get sensitivity() { return sensitivity.valueAsNumber / 100 } }
+  return { dialog, toggleScreen, applyDisplay, get sensitivity() { return sensitivity.valueAsNumber / 100 } }
 }

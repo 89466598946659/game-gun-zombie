@@ -1,21 +1,21 @@
 // 用 PixiJS 绘制游戏状态。瞄准镜里显示的是另一份放大的场景。
-import { Application, Assets, RendererType, Container, GraphicsContext, FillGradient, Graphics, Sprite, type Texture } from 'pixi.js'
+import { Application, Assets, RendererType, Container, GraphicsContext, FillGradient, Graphics, Sprite, Texture } from 'pixi.js'
 import { ShotEffects, type Trace } from './shot-effects'
 import { pump, pumpPosition, recoilAt, reloadMotion } from './weapon-motion'
-import { Barricade, barricadeUrl } from './barricade'
+import { Barricade } from './barricade'
 import { EnemyEffects } from './enemy-effects'
-import { ExplosionLayer, explosionUrl } from './explosion'
+import { ExplosionLayer } from './explosion'
 import { shotgunIndex, scatter } from './config/weapons'
 import { lighting, type Lighting } from './lighting'
 import { scopeGlass } from './optics'
 import { Weather } from './weather'
-import { backgrounds, podUrl, drumUrl, drumHalfWidth, fuelDrum } from './map-art'
+import { backgrounds, podUrl, drumHalfWidth, fuelDrum } from './map-art'
 import { pacing } from './config/waves'
 import { acidAttack } from './config/enemies'
 import type { MapId } from './config/maps'
-import { enemyTypes, type Enemy, type Game, type Position, type Barrel, type ShotTarget } from './game'
-import { EnemyArt, enemyImages, mouthHeight, shieldUrl, type EnemySprite } from './enemy-art'
-import { createWeapons, weaponImages, muzzleUrl, createMuzzleFlash } from './weapon-art'
+import { enemyTypes, type Enemy, type EnemyKind, type Game, type Position, type Barrel, type ShotTarget } from './game'
+import { EnemyArt, mouthHeight, type EnemySprite } from './enemy-art'
+import { createWeapons, createMuzzleFlash } from './weapon-art'
 
 export interface Point { x: number; y: number }
 interface Target { enemy: Enemy; x: number; y: number; h: number }
@@ -43,20 +43,28 @@ export class Renderer {
   private readonly launchOffsets = new WeakMap<Game['acid'][number], number>()
   private readonly spareBodies: EnemySprite[] = []
   private readonly spareShields: EnemySprite[] = []
-  private map: MapId = 'quarry'
-  private readonly pods = [-1, 1].map(side => ({
-    side,
-    views: [this.enemies, this.scopedEnemies].map(layer => {
-      const view = layer.addChild(new Sprite(Assets.get<Texture>(podUrl)))
-      view.anchor.set(.5, 1)
-      view.zIndex = -1
-      return view
-    }),
-  }))
-  private readonly drums = Array.from({ length: 3 }, () => ({
-    normal: this.enemies.addChild(fuelDrum()),
-    scoped: this.scopedEnemies.addChild(fuelDrum()),
-  }))
+  private map?: MapId
+  private createPods() {
+    return [-1, 1].map(side => ({
+      side,
+      views: [this.enemies, this.scopedEnemies].map(layer => {
+        const view = layer.addChild(new Sprite(Assets.get<Texture>(podUrl)))
+        view.anchor.set(.5, 1)
+        view.zIndex = -1
+        return view
+      }),
+    }))
+  }
+
+  private createDrums() {
+    return Array.from({ length: 3 }, () => ({
+      normal: this.enemies.addChild(fuelDrum()),
+      scoped: this.scopedEnemies.addChild(fuelDrum()),
+    }))
+  }
+
+  private pods: ReturnType<Renderer['createPods']> = []
+  private drums: ReturnType<Renderer['createDrums']> = []
   private readonly fire = new ExplosionLayer()
   private readonly scopedFire = new ExplosionLayer()
   private readonly fence = new Barricade()
@@ -98,19 +106,7 @@ export class Renderer {
     }
   }
 
-  static async create(canvas: HTMLCanvasElement, viewport: HTMLElement, progress: (value: number) => void) {
-    // 素材均为同源。与图鉴、地图和 CSS 使用相同的图片请求模式，复用浏览器缓存。
-    Assets.setPreferences({ preferCreateImageBitmap: false, crossOrigin: null })
-    // 等所有请求结束后才允许重试，避免上一次的进度混入下一次加载。
-    const urls = [...Object.values(backgrounds), drumUrl, podUrl, barricadeUrl, shieldUrl, muzzleUrl, explosionUrl, ...Object.values(enemyImages), ...weaponImages]
-    let loaded = 0
-    const results = await Promise.allSettled(urls.map(async url => {
-      await Assets.load<Texture>(url)
-      progress(++loaded / (urls.length + 1))
-    }))
-    const failure = results.find(result => result.status === 'rejected')
-    if (failure?.status === 'rejected') throw failure.reason
-
+  static async create(canvas: HTMLCanvasElement, viewport: HTMLElement) {
     const app = new Application()
     await app.init({
       canvas,
@@ -120,18 +116,15 @@ export class Renderer {
       backgroundColor: '#3d443b',
       preference: ['webgl', 'canvas'],
     })
-    const renderer = new Renderer(app, viewport)
-    progress(1)
-    return renderer
+    return new Renderer(app, viewport)
   }
 
   private readonly enemyArt = new EnemyArt()
   private readonly weapons = createWeapons()
 
   private constructor(private readonly app: Application, private readonly viewport: HTMLElement) {
-    const texture = Assets.get<Texture>(backgrounds.quarry)
-    this.background = new Sprite(texture)
-    this.scopedBackground = new Sprite(texture)
+    this.background = new Sprite()
+    this.scopedBackground = new Sprite()
     const { normal, scoped } = this.weather
     this.scene.addChild(this.background, normal.back, this.enemies, new Graphics(this.shots.graphics), this.fire.root, this.fence.normal, this.effects.normal,
       normal.front, new Graphics(this.warnings))
@@ -148,6 +141,37 @@ export class Renderer {
     app.canvas.addEventListener('webglcontextrestored', () => this.invalidate())
     new ResizeObserver(() => this.resize()).observe(viewport)
     this.resize()
+  }
+
+  // 两个视角先解除旧图集的引用，再允许资源管理器回收纹理。
+  releaseMap() {
+    this.releaseEnemies()
+    for (const pool of [this.spareBodies, this.spareShields]) {
+      for (const sprite of pool) sprite.root.destroy({ children: true })
+      pool.length = 0
+    }
+    this.enemyArt.clear()
+    for (const pod of this.pods) for (const view of pod.views) view.destroy()
+    for (const pair of this.drums) {
+      pair.normal.destroy({ children: true })
+      pair.scoped.destroy({ children: true })
+    }
+    this.pods = []
+    this.drums = []
+    this.background.texture = this.scopedBackground.texture = Texture.EMPTY
+    this.map = undefined
+  }
+
+  prepare(game: Game, deploymentRoster?: readonly EnemyKind[]) {
+    if (deploymentRoster || this.map !== game.map) {
+      this.releaseMap()
+      this.map = game.map
+      this.pods = game.map === 'lab' ? this.createPods() : []
+      this.drums = game.map === 'city' ? this.createDrums() : []
+      this.background.texture = this.scopedBackground.texture = Assets.get<Texture>(backgrounds[game.map])
+      this.resize()
+    } else this.releaseEnemies()
+    this.enemyArt.prepare(deploymentRoster ?? game.plan.roster, game.plan.indoor)
   }
 
   center(): Point {
@@ -319,11 +343,6 @@ export class Renderer {
   }) {
     const { zoom, shotAge, hit, head, time, swap, motion } = effects
     if (!this.width || !this.height) return
-    if (this.map !== game.map) {
-      this.map = game.map
-      this.background.texture = this.scopedBackground.texture = Assets.get<Texture>(backgrounds[this.map])
-      this.resize()
-    }
     const playing = game.phase === 'playing'
     const scopeVisible = playing && zoom > 0
     const recoil = playing && motion ? recoilAt(shotAge, game.weaponIndex) * game.weapon.kick : 0
@@ -448,7 +467,7 @@ export class Renderer {
     else sprite.root.destroy({ children: true })
   }
 
-  releaseEnemies() {
+  private releaseEnemies() {
     for (const view of this.enemyViews.values()) {
       this.recycleSprite(view.normal)
       if (view.scoped) this.recycleSprite(view.scoped)

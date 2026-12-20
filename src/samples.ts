@@ -25,11 +25,16 @@ export class Samples {
   private groups = new Map<string, Sample[]>()
   private last = new Map<string, Sample>()
 
+  private beginBattle!: () => void
+  private readonly battle = new Promise<void>(resolve => { this.beginBattle = resolve })
+
+  loadBattle() { this.beginBattle() }
+
   async load(onLoopsReady: () => void) {
     // 离线音频上下文可以在首次点击解锁声音之前完成解码。
     const decoder = new OfflineAudioContext(1, 1, 44100)
     // 先取首次操作和战斗常用的录音。限制下载与解码的总并发，避免同时抢占主线程和网络。
-    const priority = ['click', 'start', 'shot-carbine', 'music-loop', 'hit-head', 'reload-out', 'reload-in', 'wind-loop', 'rain-loop']
+    const priority = ['click', 'music-loop', 'start', 'shot-carbine', 'hit-head', 'reload-out', 'reload-in', 'wind-loop', 'rain-loop']
     const queue = Object.entries(files).map(([path, url]) => ({
       name: path.slice(path.lastIndexOf('/') + 1, -'.mp3'.length), url,
     }))
@@ -38,10 +43,11 @@ export class Samples {
       return index < 0 ? priority.length : index
     }
     queue.sort((a, b) => rank(a.name) - rank(b.name))
-    let loopsLeft = queue.filter(item => item.name.endsWith('-loop')).length
+    let loopsLeft = queue.filter(item => item.name.endsWith('-loop') && item.name !== 'music-loop').length
     const worker = async () => {
       for (let item = queue.shift(); item; item = queue.shift()) {
         const { name, url } = item
+        if (name !== 'click' && name !== 'music-loop') await this.battle
         try {
           const buffer = await decoder.decodeAudioData(await read(url))
           const group = name.replace(/-\d+$/, '')
@@ -49,8 +55,8 @@ export class Samples {
         } catch (error) {
           console.warn(`音效 ${name} 加载失败，使用合成音`, error)
         }
-        // 循环音只切换一次，不等其他短音效全部下载。
-        if (name.endsWith('-loop') && --loopsLeft === 0) onLoopsReady()
+        // 首页音乐和战斗环境音各就绪一次，不等待其他短音效。
+        if (name === 'music-loop' || (name.endsWith('-loop') && --loopsLeft === 0)) onLoopsReady()
       }
     }
     await Promise.all(Array.from({ length: 4 }, worker))

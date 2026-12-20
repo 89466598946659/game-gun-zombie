@@ -5,9 +5,11 @@ import { monitor } from './monitor'
 import { configure } from './preferences'
 import { drawSupplies, buildSummary } from './shop'
 import { boosts, challenges, dailyChallenge, type Challenge } from './challenges'
-import { abilities, type Mode } from './endless'
+import { abilities, planWave, type Mode } from './endless'
 import { maps, type MapId } from './config/maps'
-import { backgrounds } from './map-art'
+import { mapPreview } from './map-art'
+import { deploymentAssets, loadTextures, retainDeployment, waveAssets } from './battle-assets'
+import { totalWaves } from './config/waves'
 import { drawCollection, reportCard, rapidCollection } from './report'
 import { createRecords } from './records'
 import { Game, conditions, medals, enraged, freezeDuration, weapons, type Phase } from './game'
@@ -29,34 +31,63 @@ const deployButton = element<HTMLButtonElement>('deploy')
 const phaseLabel = element('phase')
 const sector = element('sector')
 const objective = element('objective')
-// 加载渲染器。失败时提供重试，直到成功。
-async function boot() {
+
+function mountGame() {
   drawCollection(element('career-title'), element('collection'), records.career)
-  const bar = element<HTMLProgressElement>('loading-bar')
-  const label = element('loading-label')
-  function progress(value: number) {
-    bar.value = Math.round(value * 100)
-    label.textContent = `正在加载 ${bar.value}%`
+  let renderer: Renderer | undefined
+  let initializing: Promise<Renderer> | undefined
+  const trackFrame = monitor()
+  const deploying = element<HTMLDialogElement>('deploying')
+  const progress = element<HTMLProgressElement>('deployment-progress')
+  const message = element('deployment-status')
+  const retry = element('deployment-retry')
+  let attempt = 0
+  function cancelDeployment() {
+    ++attempt
+    if (game.phase === 'ready') retainDeployment([])
   }
-  const retry = element<HTMLButtonElement>('retry')
-  while (true) {
+  deploying.oncancel = cancelDeployment
+  deploying.onclose = () => { if (!deploying.open) retry.onclick = null }
+  element('deployment-back').onclick = () => {
+    cancelDeployment()
+    deploying.close()
+  }
+
+  // 只有本次部署仍有效时才切换游戏状态。重试沿用同一份随机计划。
+  async function prepare(urls: string[], ready: (view: Renderer) => void) {
+    const id = ++attempt
+    if (!deploying.open) deploying.showModal()
     retry.hidden = true
-    bar.hidden = false
-    progress(0)
+    progress.hidden = false
+    progress.value = 0
+    message.textContent = '正在准备防线…'
     try {
-      return await Renderer.create(canvas, viewport, progress)
+      await loadTextures(urls, fraction => {
+        if (id === attempt) progress.value = fraction
+      })
+      if (id !== attempt) return
+      if (!renderer) {
+        // 取消后立即重新部署时，也只为这个画布创建一个渲染器。
+        initializing ??= Renderer.create(canvas, viewport).finally(() => { initializing = undefined })
+        renderer = await initializing
+        preferences.applyDisplay()
+      }
+      if (id !== attempt) return
+      ready(renderer)
+      deploying.close()
+      retry.onclick = null
+      if (document.hidden && game.phase === 'playing') togglePause()
     } catch (error) {
-      console.error('游戏加载失败', error)
-      bar.hidden = true
-      label.textContent = '资源加载失败，请检查网络后重试。'
+      if (id !== attempt) return
+      console.error('部署失败', error)
+      if (!deploying.open) deploying.showModal()
+      progress.hidden = true
+      message.textContent = '加载失败，请检查网络后重试。'
       retry.hidden = false
-      await new Promise<void>(resolve => retry.addEventListener('click', () => resolve(), { once: true }))
+      retry.onclick = () => void prepare(urls, ready)
     }
   }
-}
 
-function mountGame(renderer: Renderer) {
-  const trackFrame = monitor(renderer)
   const audio = new GameAudio()
   const overlay = element('overlay')
   const panel = element('panel')
@@ -125,9 +156,9 @@ function mountGame(renderer: Renderer) {
   const cover = [...panel.childNodes]
   let game = new Game()
   let shownPhase: Phase = game.phase
-  let aim = renderer.center()
+  let aim = { x: 0, y: 0 }
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
-  reducedMotion.addEventListener('change', () => renderer.invalidate())
+  reducedMotion.addEventListener('change', () => renderer?.invalidate())
   const reloadBar = element<HTMLProgressElement>('reload-bar')
   // zoom 和 swap 由帧循环在 0 到 1 之间平滑过渡。下面的计时器以秒为单位。
   let zoom = 0
@@ -145,7 +176,7 @@ function mountGame(renderer: Renderer) {
   const defeatSeconds = 2.4
 
   element('home-best').textContent = String(records.best)
-  const preferences = configure(shell, renderer, audio, () => {
+  const preferences = configure(shell, () => renderer, audio, () => {
     if (game.phase === 'playing') togglePause()
   })
 
@@ -315,7 +346,7 @@ function mountGame(renderer: Renderer) {
       card.disabled = locked
       card.dataset.map = map.id
       const image = document.createElement('img')
-      image.src = backgrounds[map.id]
+      image.src = mapPreview(map.id)
       image.alt = ''
       const status = document.createElement('small')
       status.textContent = `0${i + 1}　/　${locked ? '未解锁' : i < records.career.cleared ? '已通关' : '可部署'}`
@@ -337,22 +368,29 @@ function mountGame(renderer: Renderer) {
   function start(mode: Mode = game.mode, map: MapId = game.map, choice: Challenge = game.rapid?.challenge ?? 'standard') {
     const daily = mode === 'rapid' && choice === 'daily'
     if (!daily && maps.findIndex(entry => entry.id === map) > records.career.cleared) return
-    heardBlasts = 0
-    heardHits = 0
-    game = new Game(Math.random, mode, map, choice)
-    previousBest = game.rapid ? records.rapidBest(game.map, choice, game.rapid.date)
-      : game.endless ? records.bestWave : records.best
-    aim = renderer.center()
-    game.startWave()
-    audio.restartMusic()
-    audio.play('start')
-    refreshPhase()
+    const next = new Game(Math.random, mode, map, choice)
+    const { urls, roster } = deploymentAssets(next)
+    audio.loadBattle()
+    void prepare(urls, view => {
+      view.prepare(next, roster)
+      retainDeployment(urls)
+      heardBlasts = heardHits = 0
+      game = next
+      previousBest = game.rapid ? records.rapidBest(game.map, choice, game.rapid.date)
+        : game.endless ? records.bestWave : records.best
+      aim = view.center()
+      game.startWave()
+      audio.restartMusic()
+      audio.play('start')
+      refreshPhase()
+    })
   }
 
   function goHome() {
-    renderer.releaseEnemies()
+    renderer?.releaseMap()
+    retainDeployment([])
     game = new Game()
-    aim = renderer.center()
+    aim = { x: 0, y: 0 }
     panel.replaceChildren(...cover)
     element('home-wave').textContent = String(records.bestWave)
     element('home-best').textContent = String(records.best)
@@ -399,22 +437,32 @@ function mountGame(renderer: Renderer) {
     return button
   }
 
+  function prefetch(roster: Game['plan']['roster']) {
+    void loadTextures(waveAssets(game.map, roster)).catch(error => {
+      console.warn('预载失败，进入下一波时重试', error)
+    })
+  }
+
   function drawShop() {
-    renderer.invalidate() // 修复和升级会改变面板下方的围栏。
+    renderer?.invalidate() // 修复和升级会改变面板下方的围栏。
     drawSupplies(game, drawPanel, makeButton, homeButton, () => {
       syncHud()
       if (panel.querySelector('.perks')) overlay.scrollTop = 0
       drawShop()
     }, () => {
-      game.nextWave()
-      audio.play('start')
-      refreshPhase()
+      if (!game.nextPlan || game.choices.length) return
+      void prepare(waveAssets(game.map, game.nextPlan.roster), view => {
+        game.nextWave()
+        view.prepare(game)
+        audio.play('start')
+        refreshPhase()
+      })
     })
   }
 
   // 更新所有随游戏阶段变化的内容，每次切换阶段时执行一次。
   function refreshPhase() {
-    renderer.invalidate()
+    renderer?.invalidate()
     const resume = shownPhase === 'paused'
     shownPhase = game.phase
     shell.dataset.phase = game.phase
@@ -432,7 +480,7 @@ function mountGame(renderer: Renderer) {
     intro.hidden = true
     armed = false
     explosion = undefined
-    renderer.shots.clear()
+    renderer?.shots.clear()
     zoom = swap = 0
     setScope(false)
     fireHeld = false
@@ -464,6 +512,11 @@ function mountGame(renderer: Renderer) {
     setText(phaseLabel, labels[game.phase])
     pauseButton.firstChild!.textContent = game.phase === 'paused' ? '继续 ' : '暂停 '
     if (playing) {
+      // 战役名单固定，使用独立取值预览，不消耗本局随机数。无尽模式等实际名单生成。
+      if (!resume && game.mode === 'campaign' && game.wave + 1 < totalWaves) {
+        const next = planWave('campaign', game.wave + 1, () => 0, game.map)
+        prefetch(next.roster)
+      }
       if (overlay.contains(document.activeElement)) (document.activeElement as HTMLElement).blur()
       if (!resume) {
         const title = game.rapid ? `${maps[mapIndex].name} · 守住 90 秒` : `${maps[mapIndex].name} · ${String(game.wave + 1).padStart(2, '0')}　/　${game.plan.name}`
@@ -478,6 +531,7 @@ function mountGame(renderer: Renderer) {
         }
       }
     } else if (game.phase === 'shop') {
+      if (game.endless && game.nextPlan) prefetch(game.nextPlan.roster)
       drawShop()
     } else if (game.phase === 'paused') {
       const boost = game.rapid?.boost
@@ -584,6 +638,7 @@ function mountGame(renderer: Renderer) {
 
   // 扣一次扳机：先确定目标，再根据结果给出反馈。
   function shoot() {
+    if (!renderer) return
     if (game.recover > 0 || game.reloading > 0) return
     const traces = renderer.shotTargets(game, aim)
     const [target, ...extra] = traces
@@ -703,7 +758,7 @@ function mountGame(renderer: Renderer) {
   canvas.addEventListener('contextmenu', event => event.preventDefault())
   canvas.addEventListener('pointermove', pointFrom)
   canvas.addEventListener('pointerdown', event => {
-    if (game.phase !== 'playing') return
+    if (!renderer || game.phase !== 'playing') return
     pointFrom(event)
     if (armed && event.button === 0) {
       const before = game.kills
@@ -754,7 +809,7 @@ function mountGame(renderer: Renderer) {
   }
 
   window.addEventListener('keydown', event => {
-    if (preferences.dialog.open || route.open || guide.open) return
+    if (deploying.open || preferences.dialog.open || route.open || guide.open) return
     if (event.code === 'Space' && game.phase === 'playing' && !(event.target instanceof HTMLButtonElement && event.target.matches(':focus-visible'))) {
       event.preventDefault()
       if (!event.repeat) freeze()
@@ -787,9 +842,9 @@ function mountGame(renderer: Renderer) {
     const dt = Math.min(0.05, (now - previous) / 1000)
     previous = now
     // 静态面板保留最后一帧。继续校准时钟和 F3，恢复时不会补算停留时间。
-    const changed = shownPhase !== game.phase || renderer.needsRedraw
+    const changed = shownPhase !== game.phase || renderer?.needsRedraw
     if (game.phase === 'playing' || (game.phase !== 'ready' && changed)) updateFrame(now, dt)
-    trackFrame(now, game)
+    trackFrame(now, game, renderer)
     requestAnimationFrame(frame)
   }
 
@@ -871,7 +926,7 @@ function mountGame(renderer: Renderer) {
     const motion = !reducedMotion.matches
     zoom = motion ? Math.max(0, Math.min(1, zoom + (scope ? dt : -dt) / 0.2)) : Number(scope)
     swap = motion ? Math.max(0, swap - dt / 0.2) : 0
-    renderer.draw(game, aim, {
+    renderer?.draw(game, aim, {
       armed, explosion, shotInterval, dt,
       zoom: zoom * zoom * (3 - 2 * zoom), shotAge, hit, head, time: now / 1000, swap, motion,
     })
@@ -884,11 +939,13 @@ function mountGame(renderer: Renderer) {
   requestAnimationFrame(frame)
 }
 
-void boot().then(mountGame).catch(error => {
+try {
+  mountGame()
+} catch (error) {
   console.error('游戏启动失败', error)
   element('loading-bar').hidden = true
   element('loading-label').textContent = '无法启动游戏，请刷新重试。'
   const retry = element('retry')
   retry.hidden = false
   retry.onclick = () => location.reload()
-})
+}

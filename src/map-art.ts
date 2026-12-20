@@ -7,6 +7,9 @@ import podUrl from '../assets/images/pod.webp'
 import drumUrl from '../assets/images/fuel-drum.webp'
 import { Assets, Container, Graphics, Sprite, type Texture } from 'pixi.js'
 
+const previews = import.meta.glob<string>('../assets/images/previews/*.webp', { eager: true, query: '?url', import: 'default' })
+export const mapPreview = (map: string) => previews[`../assets/images/previews/${map}.webp`]
+
 export const backgrounds = { quarry, forest, city, hospital, lab }
 export { drumUrl, podUrl }
 

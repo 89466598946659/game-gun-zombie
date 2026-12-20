@@ -2,7 +2,7 @@ import type { Renderer } from './render'
 import type { Game } from './game'
 
 // 性能面板（F3）。返回一个逐帧调用的函数，面板隐藏时直接跳过。
-export function monitor(renderer: Renderer) {
+export function monitor() {
   const panel = document.querySelector<HTMLElement>('#diagnostics')!
   const toggle = document.querySelector<HTMLInputElement>('#show-diagnostics')!
   let start: number | undefined
@@ -26,8 +26,12 @@ export function monitor(renderer: Renderer) {
     if (!event.repeat) show(!enabled)
   })
 
-  return (now: number, game: Game) => {
+  return (now: number, game: Game, renderer?: Renderer) => {
     if (!enabled) return
+    if (!renderer) {
+      if (panel.textContent !== '等待部署') panel.textContent = '等待部署'
+      return
+    }
     // RAF 在暂停时仍会回调，只有真正提交给 PixiJS 的画面才计入 FPS。
     const elapsed = start === undefined || phase !== game.phase ? 0 : now - start
     if (elapsed && elapsed < 500) return

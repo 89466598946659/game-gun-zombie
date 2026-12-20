@@ -110,19 +110,26 @@ export function mouthHeight(attack: number) {
 
 export const enemyImages = { spitterAttack, patient, orderly, hazmat, chief, screamer, spitter, bomber, walker, runner, heavy, boss }
 
-export class EnemyArt {
-  private readonly spitFrames: Texture[]
-  private readonly frames: Record<EnemyKind, Texture[]>
-  private readonly indoor: Record<EnemyKind, Texture[]>
+export const indoorArt = { walker: 'patient', shield: 'patient', runner: 'orderly', heavy: 'hazmat', boss: 'chief' } as const
+export function atlasKey(kind: EnemyKind, indoor: boolean) {
+  return indoor && Object.hasOwn(indoorArt, kind)
+    ? indoorArt[kind as keyof typeof indoorArt] : kind === 'shield' ? 'walker' : kind
+}
 
+type Atlas = keyof typeof atlasFrames
+
+export class EnemyArt {
+  private readonly frames = new Map<Atlas, Texture[]>()
   private readonly supports = new Map<Texture, Support[]>()
 
-  constructor() {
+  private textures(kind: Atlas) {
+    const cached = this.frames.get(kind)
+    if (cached) return cached
     // 加载时共用一块临时画布，每个死亡帧只读一次。镜内外共用支撑点。
     const canvas = document.createElement('canvas')
     const ctx = canvas.getContext('2d', { willReadFrequently: true })!
-    const textures = (kind: keyof typeof atlasFrames) => atlasFrames[kind].map(([x, y, width, height, headCenter], index) => {
-      const source = Assets.get<Texture>(enemyImages[kind]).source
+    const source = Assets.get<Texture>(enemyImages[kind]).source
+    const frames = atlasFrames[kind].map(([x, y, width, height, headCenter], index) => {
       const texture = new Texture({
         source, frame: new Rectangle(x, y, width, height),
         defaultAnchor: { x: headCenter / width, y: 1 },
@@ -137,18 +144,27 @@ export class EnemyArt {
       }
       return texture
     })
-    this.spitFrames = textures('spitterAttack')
-    const standard = textures('walker')
-    this.frames = { screamer: textures('screamer'), spitter: textures('spitter'), bomber: textures('bomber'), walker: standard, shield: standard, runner: textures('runner'), heavy: textures('heavy'), boss: textures('boss') }
-    const inpatient = textures('patient')
-    this.indoor = { ...this.frames, walker: inpatient, shield: inpatient,
-      runner: textures('orderly'), heavy: textures('hazmat'), boss: textures('chief') }
+    this.frames.set(kind, frames)
+    return frames
+  }
+
+  prepare(kinds: readonly EnemyKind[], indoor: boolean) {
+    for (const kind of kinds) {
+      this.textures(atlasKey(kind, indoor))
+      if (kind === 'spitter') this.textures('spitterAttack')
+    }
+  }
+
+  clear() {
+    for (const frames of this.frames.values()) for (const texture of frames) texture.destroy()
+    this.frames.clear()
+    this.supports.clear()
   }
 
   // 精灵按一个单位的高度创建，pose 再按投影后的高度缩放。
   create(kind: EnemyKind) {
     const root = new Container()
-    const body = new Sprite(this.frames[kind][0])
+    const body = new Sprite()
     const shadow = new Sprite(body.texture)
     const contact = new Sprite(softLightTexture)
     contact.anchor.set(.5)
@@ -175,7 +191,7 @@ export class EnemyArt {
       art.shield.rotation = sway * .025 + recoil * .044
       art.shield.position.set(sway * .012, -.82 + recoil * .025)
     }
-    const frames = (light.hospital || light.lab ? this.indoor : this.frames)[enemy.kind]
+    const frames = this.textures(atlasKey(enemy.kind, light.hospital || light.lab))
     const death = enemy.death
     const walk = Math.floor(enemy.age * stepRate[enemy.kind] + enemy.id * 3) % 8
     const spitting = enemy.kind === 'spitter' && enemy.progress >= acidAttack.stop
@@ -184,7 +200,7 @@ export class EnemyArt {
     const frame = death !== null ? Math.min(frames.length - 1, fallStart + Math.floor(death / fallTime))
       : enemy.hit > 0 ? 8 + Math.floor((0.20 - enemy.hit) * 15) : pose
     const texture = spitting && death === null && !enemy.hit
-      ? this.spitFrames[spitFrame(enemy.attack)] : frames[frame]
+      ? this.textures('spitterAttack')[spitFrame(enemy.attack)] : frames[frame]
     root.position.set(x, y)
     root.scale.set(height)
     const fade = death === null ? 1 : Math.min(1, (3 - death) / 0.65)

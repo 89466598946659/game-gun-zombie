@@ -1,6 +1,5 @@
-import { Assets, type Texture } from 'pixi.js'
 import { enemyTypes, attackSeconds, type EnemyKind } from './config/enemies'
-import { atlasFrames, enemyImages, shieldUrl } from './enemy-art'
+import { atlasFrames, enemyImages, shieldUrl, indoorArt, atlasKey } from './enemy-art'
 import { weapons, scatter, shotgunIndex } from './config/weapons'
 import { weaponPreview } from './weapon-art'
 
@@ -15,15 +14,20 @@ const entries = {
   boss: ['监工', '首领', '随机获得铁甲、号令或猛攻。生命降到一半时狂暴，移动和攻击速度提高 65%。', '铁甲要先破甲，号令会让附近敌人加速，猛攻会缩短蓄力。留好时停，在它狂暴时集中火力。'],
 } satisfies Record<EnemyKind, [string, string, string, string]>
 
-const indoorArt = { walker: 'patient', shield: 'patient', runner: 'orderly', heavy: 'hazmat', boss: 'chief' } as const
+// 图鉴只解码选中的原图，不创建或长期持有战斗纹理。
+async function picture(url: string) {
+  const image = new Image()
+  image.src = url
+  await image.decode()
+  return image
+}
 
-// 只在切换条目时从战斗图集取首帧，不启动独立的动画循环。
-function portrait(canvas: HTMLCanvasElement, kind: EnemyKind, indoor: boolean) {
-  const art = indoor && Object.hasOwn(indoorArt, kind)
-    ? indoorArt[kind as keyof typeof indoorArt] : kind === 'shield' ? 'walker' : kind
+async function portrait(canvas: HTMLCanvasElement, kind: EnemyKind, indoor: boolean, current: () => boolean) {
+  const art = atlasKey(kind, indoor)
+  const [body, shield] = await Promise.all([picture(enemyImages[art]), kind === 'shield' ? picture(shieldUrl) : undefined])
+  if (!current()) return
   const [x, y, w, h, pivot] = atlasFrames[art][0]
   const ctx = canvas.getContext('2d')!
-  const image = (url: string) => Assets.get<Texture>(url).source.resource
   // 室内外图集的原始分辨率不同。统一脚底基线，按同一比例缩放身体、轴心和盾牌。
   const scale = Math.min((canvas.height - 16) / h, (canvas.width - 8) / w)
   const left = (canvas.width - w * scale) / 2
@@ -32,8 +36,8 @@ function portrait(canvas: HTMLCanvasElement, kind: EnemyKind, indoor: boolean) {
   ctx.save()
   ctx.translate(left, top)
   ctx.scale(scale, scale)
-  ctx.drawImage(image(enemyImages[art]), x, y, w, h, 0, 0, w, h)
-  if (kind === 'shield') ctx.drawImage(image(shieldUrl), pivot - h * .235, h * .18, h * .47, h * .71)
+  ctx.drawImage(body, x, y, w, h, 0, 0, w, h)
+  if (shield) ctx.drawImage(shield, pivot - h * .235, h * .18, h * .47, h * .71)
   ctx.restore()
   canvas.setAttribute('aria-label', entries[kind][0] + (indoor ? '室内造型' : ''))
 }
@@ -42,10 +46,12 @@ export function setupGuide(dialog: HTMLDialogElement, isIndoor: () => boolean) {
   const categories = dialog.querySelectorAll<HTMLButtonElement>('.guide-switch button')
   const enemies = dialog.querySelector<HTMLElement>('#enemy-guide')!
   const arsenal = dialog.querySelector<HTMLElement>('#arsenal')!
-  setupArsenal(arsenal)
+  const openGuns = setupArsenal(arsenal)
   for (const tab of categories) {
     tab.onclick = () => {
       const guns = tab.getAttribute('aria-controls') === arsenal.id
+      if (guns) openGuns()
+      else show(selected)
       enemies.hidden = guns
       arsenal.hidden = !guns
       categories.forEach(button => button.setAttribute('aria-pressed', String(button === tab)))
@@ -58,6 +64,7 @@ export function setupGuide(dialog: HTMLDialogElement, isIndoor: () => boolean) {
   const kinds = Object.keys(entries) as EnemyKind[]
   let selected: EnemyKind = 'walker'
   let indoor = false
+  let request = 0
   function show(kind: EnemyKind) {
     selected = kind
     const [name, role, behavior, tactic] = entries[kind]
@@ -71,7 +78,20 @@ export function setupGuide(dialog: HTMLDialogElement, isIndoor: () => boolean) {
     enemies.querySelectorAll('dd').forEach((node, i) => node.textContent = String(stats[i]))
     guise.hidden = !Object.hasOwn(indoorArt, kind)
     guise.textContent = indoor ? '查看室外造型' : '查看室内造型'
-    portrait(canvas, kind, indoor && !guise.hidden)
+    const id = ++request
+    const ctx = canvas.getContext('2d')!
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    canvas.setAttribute('aria-label', name + '加载中')
+    ctx.fillStyle = '#b7c9d1'
+    ctx.font = '15px sans-serif'
+    ctx.fillText('加载中…', 100, 175)
+    const current = () => request === id && dialog.open && !enemies.hidden
+    void portrait(canvas, kind, indoor && !guise.hidden, current).catch(() => {
+      if (!current()) return
+      canvas.setAttribute('aria-label', name + '图片加载失败')
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
+      ctx.fillText('图片加载失败，请重新选择', 40, 175)
+    })
   }
   const buttons = kinds.map((kind, i) => {
     const button = document.createElement('button')
@@ -88,8 +108,9 @@ export function setupGuide(dialog: HTMLDialogElement, isIndoor: () => boolean) {
   }
   return () => {
     indoor = isIndoor()
-    show(selected)
     dialog.showModal()
+    if (enemies.hidden) openGuns()
+    else show(selected)
     dialog.scrollTop = 0
   }
 }
@@ -128,5 +149,5 @@ function setupArsenal(panel: HTMLElement) {
     list.append(button)
     return button
   })
-  select(0)
+  return () => { if (!preview.childElementCount) select(0) }
 }

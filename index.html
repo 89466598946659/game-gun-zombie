@@ -83,6 +83,12 @@
         <span class="touch-hint">轻触目标射击 · 多把武器可用时点按切枪</span>
         <span class="footer-tag">OUTPOST DEFENSE</span>
       </footer>
+      <dialog id="deploying" aria-labelledby="deployment-status">
+        <p id="deployment-status" role="status"></p>
+        <progress id="deployment-progress" max="1" aria-label="部署进度"></progress>
+        <button id="deployment-retry" type="button" class="primary" hidden>重新加载 ↻</button>
+        <button id="deployment-back" type="button" class="small-button">取消</button>
+      </dialog>
       <dialog id="guide" aria-label="战术图鉴">
         <form method="dialog">
           <div class="guide-switch" role="group" aria-label="图鉴分类">
