@@ -6,14 +6,9 @@ export const loopPadding = 0.25
 export interface Sample { buffer: AudioBuffer, start: number }
 
 async function read(url: string) {
-  if (!url.startsWith('data:')) {
-    const response = await fetch(url)
-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
-    return response.arrayBuffer()
-  }
-  // 单文件版本可能在禁用 fetch 的 WebView 中运行，内联数据也会受限。
-  const binary = atob(url.slice(url.indexOf(',') + 1))
-  return Uint8Array.from(binary, char => char.charCodeAt(0)).buffer
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  return response.arrayBuffer()
 }
 
 // 有些解码器会保留编码延迟，因此需要找到声音真正开始的位置。

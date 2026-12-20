@@ -99,7 +99,7 @@ export class Renderer {
   }
 
   static async create(canvas: HTMLCanvasElement, viewport: HTMLElement, progress: (value: number) => void) {
-    // 用 Image 解码内联图片，受限的 WebView 无需 Blob worker 或 fetch。
+    // 用 Image 解码同源图片，受限的 WebView 无需 Blob worker 或 fetch。
     Assets.setPreferences({ preferCreateImageBitmap: false })
     // 等所有请求结束后才允许重试，避免上一次的进度混入下一次加载。
     const urls = [...Object.values(backgrounds), drumUrl, podUrl, barricadeUrl, shieldUrl, muzzleUrl, explosionUrl, ...Object.values(enemyImages), ...weaponImages]

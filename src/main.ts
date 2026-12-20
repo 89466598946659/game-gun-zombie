@@ -48,7 +48,7 @@ async function boot() {
     } catch (error) {
       console.error('游戏加载失败', error)
       bar.hidden = true
-      label.textContent = '加载失败，请重试或用系统浏览器打开此文件。'
+      label.textContent = '资源加载失败，请检查网络后重试。'
       retry.hidden = false
       await new Promise<void>(resolve => retry.addEventListener('click', () => resolve(), { once: true }))
     }
@@ -887,5 +887,8 @@ function mountGame(renderer: Renderer) {
 void boot().then(mountGame).catch(error => {
   console.error('游戏启动失败', error)
   element('loading-bar').hidden = true
-  element('loading-label').textContent = '无法启动游戏，请用系统浏览器打开此文件。'
+  element('loading-label').textContent = '无法启动游戏，请刷新重试。'
+  const retry = element('retry')
+  retry.hidden = false
+  retry.onclick = () => location.reload()
 })
